@@ -1,0 +1,59 @@
+# ipom
+
+in pursuit of motion. a tiny screen on your belt loop.
+
+two screens: the ipom logo, and a qr code to ryanrana.com.
+
+## buttons
+
+| button | tap | hold 1s |
+|---|---|---|
+| key | switch screen / wake up | – |
+| boot | brightness | turn off |
+
+it turns itself off after 45s. tap key to wake it.
+
+## charging
+
+plug usb-c into the end. a red light means it's charging. takes about 30 min.
+
+a full charge is about 1.5 hrs with the screen on nonstop, or a few days of normal use.
+
+## changing the ui
+
+1. install arduino ide 2
+2. in settings → additional boards manager urls, add:
+   `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
+3. boards manager: install **esp32 by espressif**
+4. library manager: install **GFX Library for Arduino** (moononournation)
+5. open `ipom_keychain/ipom_keychain.ino`
+6. set these in tools:
+   - board: esp32s3 dev module
+   - usb cdc on boot: enabled
+   - flash: 16mb
+   - psram: opi psram
+7. plug it in, pick the port, hit upload
+
+if the upload fails: hold boot, tap the reset button on the side, let go of boot, then upload again.
+
+open `preview.html` in a browser to mess with the look without the board.
+
+new qr link: run `python3 make_qr.py "https://your.link"`, then paste the rows into `QR_ROWS` in the sketch.
+
+## pushing changes
+
+```
+git clone https://github.com/azrabano23/ryan
+# edit, then:
+git add -A && git commit -m "what you changed" && git push
+```
+
+no write access? fork it and open a pr.
+
+## hardware
+
+- lilygo t-display-s3 (touch), esp32-s3, 170x320 screen
+- 150mah lipo, 1.25mm plug
+- tether tab + retractable reel
+
+`ui-brief.md` has the full specs: pins, colors and power rules.
