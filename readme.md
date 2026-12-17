@@ -2,7 +2,7 @@
 
 in pursuit of motion. a tiny screen on your belt loop.
 
-two screens: the ipom logo over a pixel network, and a pixel-painted qr code to ryanrana.com.
+two screens: the ipom logo over a pixel network, and a pixel-dot moon qr code to ryanrana.com.
 
 ## buttons
 
@@ -51,16 +51,14 @@ open `preview.html` in a browser to mess with the look without the board.
 
 ## the qr screen
 
-`make_art.py` turns a link and a picture into the qr screen (`ipom_keychain/qr_art.h` for the board, `art/qr_art.js` for the preview):
+`make_art.py` draws the qr screen (moon, red swoosh, stars) and writes `ipom_keychain/qr_art.h` for the board and `art/qr_art.js` for the preview:
 
 ```
 pip install pillow
-python3 make_art.py "https://ryanrana.com" art/lake.png
+python3 make_art.py "https://ryanrana.com"
 ```
 
-scan it with a phone before flashing a new one. the code points straight at the link (no redirect service, nothing to sign up for), so it works as long as the site is up.
-
-the art is albert bierstadt's *canadian rockies (lake louise)*, about 1889, held by [the met](https://metmuseum.org/art/collection/search/10149) (public domain).
+colours and craters are at the top of the script. scan a new one with a phone before flashing. the code points straight at the link (no redirect service, nothing to sign up for), so it works as long as the site is up.
 
 ## pushing changes
 

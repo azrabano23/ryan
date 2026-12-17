@@ -8,7 +8,7 @@
 
   Screens
     1  IPOM wordmark over a pixel network, with motion streaks
-    2  QR code -> https://ryanrana.com, painted in pixels (art in qr_art.h)
+    2  QR code -> https://ryanrana.com, drawn as pixel dots on a moon (art in qr_art.h)
 
   Controls
     KEY  (GPIO14) : switch screen   |  wakes it up when the screen is off
@@ -307,7 +307,6 @@ int typedChars(uint32_t now, bool &cursorOn) {
 void drawQrScreen(int chars, bool cursorOn) {
   // the cast picks the fast copy; the data is only read
   gfx->draw16bitRGBBitmap(0, 0, const_cast<uint16_t *>(QR_ART), SCREEN_W, SCREEN_H);
-  gfx->fillRect(142, 4, 26, 17, C_BG);   // so the battery reads over the sky
   batteryIcon();
 
   const int x = (SCREEN_W - ((int)strlen(QR_LABEL) * 12 - 2)) / 2, y = 282;

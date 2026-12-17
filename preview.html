@@ -162,7 +162,6 @@ function typedChars(now) {
 function drawQrScreen(now) {
   const [chars, cursorOn] = typedChars(now);
   g.drawImage(qrArt, 0, 0);
-  fillRect(142, 4, 26, 17, C.BG);
   batteryIcon();
   const x = Math.floor((W - (LABEL.length * 12 - 2)) / 2), y = 282, word = LABEL.slice(0, chars);
   textAt(x + 2, y + 2, 2, C.BG, word);

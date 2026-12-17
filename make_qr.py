@@ -34,10 +34,9 @@ TABLE = {'M': {1: (16, 10, []), 2: (28, 16, [6, 18]), 3: (44, 26, [6, 22])},
          'Q': {1: (13, 13, []), 2: (22, 22, [6, 18])}}
 LEVEL_BITS = {'M': 0, 'Q': 3}
 
-def encode(text, level='M', score=None):
-    """score(matrix) picks the mask (lowest wins); default is the standard penalty rule."""
+def encode(text, level='M', version=None):
     data = text.encode()
-    for ver in TABLE[level]:
+    for ver in ([version] if version else TABLE[level]):
         dcw, ecw, align = TABLE[level][ver]
         if len(data) + 2 <= dcw:
             break
@@ -142,7 +141,7 @@ def encode(text, level='M', score=None):
     best = None
     for m in range(8):
         apply(m); draw_format(m)
-        s = score(M) if score else penalty()
+        s = penalty()
         if best is None or s < best[0]:
             best = (s, m)
         apply(m)  # undo (XOR)

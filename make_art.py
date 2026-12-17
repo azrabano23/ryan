@@ -1,130 +1,114 @@
 #!/usr/bin/env python3
-"""Paint the QR screen: the link's QR code made of pixel dots, coloured from a painting.
+"""Draw the QR screen: round pixel dots on a moon, a red swoosh across it, black space around.
 
     pip install pillow
-    python3 make_art.py                          # https://ryanrana.com over art/lake.png
-    python3 make_art.py "https://your.link" photo.png
+    python3 make_art.py                     # https://ryanrana.com
+    python3 make_art.py "https://your.link"
 
 Writes ipom_keychain/qr_art.h (for the board) and art/qr_art.js (for preview.html).
-Every module is 3x3 dots of 2 px. The centre dot carries the QR data; the other 8 mostly
-show the painting. Scan a new one with a phone before flashing it.
+Flat colours only: dark dots on a pale moon, so phones can read it. Scan a new one before flashing.
 """
-import base64, io, sys
-from PIL import Image, ImageEnhance, ImageOps
+import base64, io, math, random, sys
+from PIL import Image, ImageDraw
 from make_qr import encode
 
 W, H = 170, 320
-DOT, MOD = 2, 6                 # a dot is 2x2 px, a module is 3x3 dots
-QR_Y = 76                       # top of the code on screen
-# Brightness (0-255). The painting is squeezed into two ranges, so it shows in both:
-# dark modules use 0..DARK_TOP, light modules and the frame use LIGHT_FLOOR..LIGHT_TOP.
-# Raise the contrast if a phone struggles; scan-test after any change.
-LIGHT_FLOOR, LIGHT_TOP, DARK_TOP = 130, 225, 60
-RING_PULL = 0.55                  # how hard the 8 art dots lean toward their module (0 = pure painting)
-DITHER = 0.25                     # 0 = smooth painting, 1 = every art dot snaps to light or dark
-BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
-FINDER = (10, 34, 46)             # the three corner squares: deep lake blue
+VERSION, LEVEL = 2, 'Q'          # 25 modules, a quarter of it can be lost and still read
+MOD = 6                          # pixels per module
+EYE_ROUND = (4, 2, 1)            # corner radius of the three eyes, outside to inside
+MOON_X, MOON_Y, MOON_R = 85, 142, 112
 
-def luma(c):
-    return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]
+SPACE = (0, 0, 0)
+MOON = (224, 224, 216)           # pale surface: the "light" modules
+CRATER = (192, 194, 196)         # flat crater floor
+INK = (16, 20, 44)               # dots on the surface
+INK_CRATER = (66, 72, 112)       # dots inside a crater
+RED = (196, 16, 40)              # dots on the swoosh
+PINK = (246, 184, 184)           # its pale ribbon, light enough to count as "light"
+SHADE = (196, 197, 196)          # shadowed edge of the moon
+CRATERS = [(48, 112, 24), (116, 168, 31), (112, 92, 14), (50, 192, 13), (142, 130, 9),
+           (80, 148, 8), (30, 160, 9), (92, 236, 11), (60, 48, 10), (112, 52, 5),
+           (54, 232, 5), (132, 222, 7), (84, 41, 4)]             # x, y, radius
 
-def to_luma(c, y):
-    """Same hue, new brightness."""
-    now = luma(c)
-    if y < now:
-        return tuple(v * y / now for v in c)
-    t = (y - now) / max(1, 255 - now)
-    return tuple(v + (255 - v) * t for v in c)
+# the swoosh: a tapered curve that runs between the corner eyes, so it never covers one
+P0, P1, P2 = (-10, 180), (78, 168), (182, 96)
+CURVE = [(((1 - t) ** 2) * P0[0] + 2 * (1 - t) * t * P1[0] + t * t * P2[0],
+          ((1 - t) ** 2) * P0[1] + 2 * (1 - t) * t * P1[1] + t * t * P2[1],
+          2 + 8 * math.sin(math.pi * t) ** 0.7)            # half-width: thin tips, fat middle
+         for t in (i / 240 for i in range(241))]
 
-def mix(a, b, t):
-    return tuple(x + (y - x) * t for x, y in zip(a, b))
+def on_swoosh(x, y):
+    return any(math.hypot(x - cx, y - cy) <= w for cx, cy, w in CURVE)
 
-def backdrop(path):
-    """The painting square-cropped behind the code; sky carries on above, the lake reflects below."""
-    src = Image.open(path).convert('RGB')
-    src = ImageOps.autocontrast(src, cutoff=1)
-    src = ImageEnhance.Color(src).enhance(2.1)
-    side = min(src.size)
-    left = int((src.width - side) * 0.82)          # keeps the tall pine in frame
-    square = src.crop((left, 0, left + side, side)).resize((W, W), Image.LANCZOS)
-    top = QR_Y + 75 - W // 2                       # centred on the code
-    sky = square.crop((40, 0, 110, 14)).resize((W, top), Image.BILINEAR)   # clear sky, no tree
-    out = Image.new('RGB', (W, H))
-    out.paste(sky, (0, 0))
-    out.paste(square.transpose(Image.FLIP_TOP_BOTTOM), (0, top + W))
-    fade = Image.new('L', (W, W), 255)             # feather the seam between sky and painting
-    for y in range(14):
-        fade.paste(int(255 * y / 14), (0, y, W, y + 1))
-    out.paste(square.crop((0, 0, W, 14)), (0, top))
-    out.paste(sky.crop((0, top - 14, W, top)), (0, top))
-    out.paste(square, (0, top), fade)
-    return out
+def in_moon(x, y):
+    return math.hypot(x - MOON_X, y - MOON_Y) <= MOON_R + 0.4
 
-def light(c):
-    return to_luma(c, LIGHT_FLOOR + (LIGHT_TOP - LIGHT_FLOOR) * luma(c) / 255)
+def in_crater(x, y):
+    return any(math.hypot(x - cx, y - cy) <= r + 0.4 for cx, cy, r in CRATERS)
 
-def dark(c):
-    return to_luma(c, DARK_TOP * luma(c) / 255)
+def dot(d, x, y, colour):        # round pixel dot: a module-sized square without its corners
+    e = MOD - 1
+    d.rectangle((x + 1, y, x + e - 1, y + e), fill=colour)
+    d.rectangle((x, y + 1, x + e, y + e - 1), fill=colour)
 
-def paint(text, art_path):
-    art = backdrop(art_path)
-    small = art.resize((W // DOT, H // DOT), Image.BOX)   # one colour per dot
-
-    def dot_colour(x, y):
-        return small.getpixel((x // DOT, y // DOT))
-
-    def mismatch(m):   # choose the QR mask whose dark/light layout already follows the painting
-        n = len(m)
-        x0 = (W - n * MOD) // 2
-        return sum((luma(dot_colour(x0 + c * MOD + 2, QR_Y + r * MOD + 2)) - 110) * (1 if m[r][c] else -1)
-                   for r in range(n) for c in range(n))
-
-    qr = encode(text, level='Q', score=mismatch)
+def paint(text):
+    qr = encode(text, level=LEVEL, version=VERSION)
     n = len(qr)
-    x0, size = (W - n * MOD) // 2, n * MOD
+    x0 = (W - n * MOD) // 2
+    y0 = MOON_Y - n * MOD // 2
+    img = Image.new('RGB', (W, H), SPACE)
+    d = ImageDraw.Draw(img)
+
+    rng = random.Random(7)       # same sky every run
+    for _ in range(90):
+        x, y = rng.randrange(3, W - 4), rng.randrange(3, H - 4)
+        if math.hypot(x - MOON_X, y - MOON_Y) < MOON_R + 6 or 272 < y < 306 or (x > 135 and y < 24):
+            continue
+        g = rng.choice((80, 80, 120, 200))
+        d.rectangle((x, y, x + (g > 100), y + (g > 100)), fill=(g, g, g))
+    for x, y in ((24, 22), (146, 254), (38, 262), (108, 14)):     # a few bright pixel stars
+        d.rectangle((x - 3, y, x + 4, y + 1), fill=(236, 236, 236))
+        d.rectangle((x, y - 3, x + 1, y + 4), fill=(236, 236, 236))
+
+    for y in range(H):
+        for x in range(W):
+            if in_moon(x, y):
+                lit = math.hypot(x - MOON_X + 7, y - MOON_Y + 7) <= MOON_R
+                base = PINK if on_swoosh(x, y) else CRATER if in_crater(x, y) else MOON if lit else SHADE
+                img.putpixel((x, y), base)
+            elif on_swoosh(x, y):
+                img.putpixel((x, y), RED)
 
     def finder(r, c):
-        return (r < 8 and c < 8) or (r < 8 and c >= n - 8) or (r >= n - 8 and c < 8)
+        return (r < 7 and c < 7) or (r < 7 and c >= n - 7) or (r >= n - 7 and c < 7)
 
-    def solid(r, c):   # these stay whole modules, or phones miss them
-        align = n > 21 and n - 9 <= r <= n - 5 and n - 9 <= c <= n - 5
-        timing = r == 6 or c == 6
-        fmt = (r == 8 and (c < 9 or c >= n - 8)) or (c == 8 and (r < 9 or r >= n - 8))
-        return finder(r, c) or align or timing or fmt
+    def align(r, c):   # the small fourth square that versions 2 and 3 carry
+        return n - 9 <= r <= n - 5 and n - 9 <= c <= n - 5
 
-    out = Image.new('RGB', (W, H))
-    for y in range(0, H, DOT):
-        for x in range(0, W, DOT):
-            col = dot_colour(x, y)
-            r, c = (y - QR_Y) // MOD, (x - x0) // MOD
-            if 0 <= r < n and 0 <= c < n:
-                on = qr[r][c]
-                centre = (x - x0) % MOD // DOT == 1 and (y - QR_Y) % MOD // DOT == 1
-                if finder(r, c):
-                    col = FINDER if on else light(col)
-                elif solid(r, c) or centre:
-                    col = to_luma(col, DARK_TOP * 0.3) if on else to_luma(col, 215)
-                else:
-                    v = luma(col) / 255 + (BAYER[y // DOT % 4][x // DOT % 4] / 16 - 0.47) * 0.9
-                    v += -0.22 if on else 0.22
-                    speck = dark(col) if v < 0.5 else light(col)
-                    col = mix(mix(col, dark(col) if on else light(col), RING_PULL), speck, DITHER)
-            else:
-                d = max(x0 - x - DOT, x - (x0 + size), QR_Y - y - DOT, y - (QR_Y + size), 0)
-                lift = max(0.0, min(1.0, (26 - d) / 18))   # frame the scanner needs, melting away
-                col = mix(col, light(col), lift)
-                fade = max(0.0, min(1.0, (d - 30) / 80))   # then down into black
-                col = tuple(v * (1 - 0.9 * fade) for v in col)
-            out.paste(tuple(int(max(0, min(255, v))) for v in col), (x, y, x + DOT, y + DOT))
-    return out
+    for r in range(n):
+        for c in range(n):
+            if not qr[r][c] or finder(r, c):
+                continue
+            x, y = x0 + c * MOD, y0 + r * MOD
+            mx, my = x + 2, y + 2
+            if align(r, c):
+                d.rectangle((x, y, x + MOD - 1, y + MOD - 1), fill=INK)
+                continue
+            dot(d, x, y, RED if on_swoosh(mx, my) else INK_CRATER if in_crater(mx, my) else INK)
+
+    for r, c in ((0, 0), (0, n - 7), (n - 7, 0)):     # rounded corner eyes
+        x, y, s = x0 + c * MOD, y0 + r * MOD, 7 * MOD
+        d.rounded_rectangle((x, y, x + s - 1, y + s - 1), radius=EYE_ROUND[0], fill=INK)
+        d.rounded_rectangle((x + MOD, y + MOD, x + s - MOD - 1, y + s - MOD - 1), radius=EYE_ROUND[1], fill=MOON)
+        d.rounded_rectangle((x + 2 * MOD, y + 2 * MOD, x + s - 2 * MOD - 1, y + s - 2 * MOD - 1), radius=EYE_ROUND[2], fill=INK)
+    return img
 
 def to565(c):
     return ((c[0] & 0xF8) << 8) | ((c[1] & 0xFC) << 3) | (c[2] >> 3)
 
 def main():
     text = sys.argv[1] if len(sys.argv) > 1 else 'https://ryanrana.com'
-    art = sys.argv[2] if len(sys.argv) > 2 else 'art/lake.png'
-    img = paint(text, art)
+    img = paint(text)
     words = [to565(img.getpixel((x, y))) for y in range(H) for x in range(W)]
 
     with open('ipom_keychain/qr_art.h', 'w') as f:
