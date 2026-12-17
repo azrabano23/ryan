@@ -11,7 +11,18 @@ two screens: the ipom logo, and a qr code to ryanrana.com.
 | key | switch screen / wake up | – |
 | boot | brightness | turn off |
 
-it turns itself off after 45s. tap key to wake it.
+tapping the screen also switches screens.
+
+it turns itself off after 45s. press key to wake it.
+
+## settings
+
+at the top of the sketch:
+
+- `FLIP`: set to 1 if the screen reads upside down
+- `USE_TOUCH`: set to 0 for buttons only
+- `BACKLIGHT_PULSE`: set to 1 if boot doesn't visibly change brightness
+- `AUTO_SLEEP_MS`, `BRIGHTNESS`, `ACCENT_RGB`
 
 ## charging
 

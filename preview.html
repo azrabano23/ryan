@@ -7,31 +7,33 @@
   body { margin: 0; min-height: 100vh; display: grid; place-items: center;
          background: #141414; font-family: -apple-system, system-ui, sans-serif; color: #ccc; }
   .wrap { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 24px; }
-  .device { position: relative; background: #0b0b0b; border-radius: 16px; padding: 16px 20px 16px 40px;
+  .device { background: #0b0b0b; border-radius: 18px; padding: 20px 16px 40px; position: relative;
             box-shadow: 0 10px 40px rgba(0,0,0,.6), inset 0 0 0 1px #2a2a2a; }
-  canvas { display: block; width: 640px; height: 340px; image-rendering: pixelated; border-radius: 3px; }
-  .usb { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); width: 10px; height: 34px;
+  canvas { display: block; width: 340px; height: 640px; image-rendering: pixelated; border-radius: 3px; cursor: pointer; }
+  .usb { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); width: 34px; height: 10px;
          background: #555; border-radius: 3px; }
   .controls { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
   button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid #333;
            background: #1e1e1e; color: #ddd; cursor: pointer; }
-  button:hover { border-color: #e61e2d; }
-  p { margin: 0; font-size: 13px; opacity: .6; text-align: center; max-width: 560px; }
+  button:hover, button:focus-visible { border-color: #e61e2d; }
+  p { margin: 0; font-size: 13px; opacity: .6; text-align: center; max-width: 340px; }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <div class="device"><div class="usb"></div><canvas id="lcd" width="320" height="170"></canvas></div>
+  <div class="device"><canvas id="lcd" width="170" height="320"></canvas><div class="usb"></div></div>
   <div class="controls">
     <button id="bKey">KEY: switch screen</button>
     <button id="bBoot">BOOT: brightness</button>
     <button id="bOff">Hold BOOT: screen off</button>
   </div>
-  <p>Preview at 2× size. On the real screen the small text uses a blockier built-in font.</p>
+  <p>2× size, USB-C end down. Clicking the screen is a tap. Press KEY to wake.</p>
 </div>
 <script>
+// Mirrors ipom_keychain.ino. Change one, change the other.
 const cv = document.getElementById('lcd'), g = cv.getContext('2d');
-const C = { BG:'#000', WHITE:'#ececec', GRAY:'#6e6e6e', DIM:'#2d2d2d', RED:'#e61e2d' };
+const W = 170, H = 320;
+const C = { BG:'#000', WHITE:'#ececec', GRAY:'#6e6e6e', DIM:'#2d2d2d', ACCENT:'#e61e2d' };
 const QR = [
   "1111111000100000101111111","1000001000110101001000001","1011101010111010101011101",
   "1011101011010110001011101","1011101011100100001011101","1000001010111111101000001",
@@ -43,87 +45,100 @@ const QR = [
   "1011101010101111111011111","1011101010000111000001101","1000001001001100110111001",
   "1111111010001010000111111"];
 
+// 5x7 glyphs copied from Arduino_GFX (the board's built-in font), one byte per column
+const FONT = {".":[0,0,96,96,0], "A":[124,18,17,18,124], "C":[62,65,65,65,34], "F":[127,9,9,9,1], "I":[0,65,127,65,0], "M":[127,2,28,2,127], "N":[127,4,8,16,127], "O":[62,65,65,65,62], "P":[127,9,9,9,6], "R":[127,9,25,41,70], "S":[38,73,73,73,50], "T":[3,1,127,1,3], "U":[63,64,64,64,63], "a":[32,84,84,120,64], "c":[56,68,68,68,40], "m":[124,4,120,4,120], "n":[124,8,4,4,120], "o":[56,68,68,68,56], "r":[124,8,4,4,8], "y":[76,144,144,144,124]};
+
 const fillRect = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
 function textAt(x, y, size, c, s) {
-  g.fillStyle = c; g.font = `bold ${7.6 * size}px Menlo, Monaco, monospace`; g.textBaseline = 'top';
-  [...s].forEach((ch, i) => g.fillText(ch, x + i * 6 * size + 0.3 * size, y));
+  [...s].forEach((ch, i) => (FONT[ch] || []).forEach((col, cx) => {
+    for (let row = 0; row < 8; row++)
+      if (col >> row & 1) fillRect(x + (i * 6 + cx) * size, y + row * size, size, size, c);
+  }));
 }
-const textWidth = (s, size) => s.length * 6 * size - size;
+const textCentered = (y, size, c, s) => textAt(Math.floor((W - (s.length * 6 * size - size)) / 2), y, size, c, s);
 
-const SLANT = 0.18, H = 64, S = 12;
-function quad(B, pts, c) {
+const SLANT = 0.18, WM_H = 88, WM_S = 12, WM_X = 4, WM_TOP = 88, WM_BASE = WM_TOP + WM_H;
+function quad(pts, c) {
   g.fillStyle = c; g.beginPath();
-  pts.forEach(([x, y], i) => { const X = Math.round(x + SLANT * (B - y)); i ? g.lineTo(X, y) : g.moveTo(X, y); });
+  pts.forEach(([x, y], i) => { const X = Math.round(x + SLANT * (WM_BASE - y)); i ? g.lineTo(X, y) : g.moveTo(X, y); });
   g.closePath(); g.fill();
 }
-const bar = (B, x, y, w, h, c) => quad(B, [[x, y], [x + w, y], [x + w, y + h], [x, y + h]], c);
-function drawIpom(x, B, c) {
-  const T = B - H;
-  bar(B, x, T, S, H, c); x += S + 10;
-  bar(B, x, T, S, H, c); bar(B, x, T, 40, S, c); bar(B, x + 40 - S, T, S, 36, c); bar(B, x, T + 36 - S, 40, S, c); x += 50;
-  bar(B, x, T, S, H, c); bar(B, x + 44 - S, T, S, H, c); bar(B, x, T, 44, S, c); bar(B, x, B - S, 44, S, c); x += 54;
-  bar(B, x, T, S, H, c); bar(B, x + 56 - S, T, S, H, c);
-  quad(B, [[x, T], [x + S, T], [x + 28 + S / 2, T + 40], [x + 28 - S / 2, T + 40]], c);
-  quad(B, [[x + 56 - S, T], [x + 56, T], [x + 28 + S / 2, T + 40], [x + 28 - S / 2, T + 40]], c);
+const bar = (x, y, w, h, c) => quad([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], c);
+function drawIpom(x, c) {
+  const T = WM_TOP, B = WM_BASE, h = WM_H, S = WM_S;
+  bar(x, T, S, h, c); x += S + 6;
+  bar(x, T, S, h, c); bar(x, T, 34, S, c); bar(x + 34 - S, T, S, 50, c); bar(x, T + 50 - S, 34, S, c); x += 40;
+  bar(x, T, S, h, c); bar(x + 36 - S, T, S, h, c); bar(x, T, 36, S, c); bar(x, B - S, 36, S, c); x += 42;
+  bar(x, T, S, h, c); bar(x + 46 - S, T, S, h, c);
+  quad([[x, T], [x + S, T], [x + 23 + S / 2, T + 50], [x + 23 - S / 2, T + 50]], c);
+  quad([[x + 46 - S, T], [x + 46, T], [x + 23 + S / 2, T + 50], [x + 23 - S / 2, T + 50]], c);
 }
 
 const rnd = (a, b) => a + Math.floor(Math.random() * (b - a));
 const streaks = Array.from({ length: 10 }, () => respawn({}, true));
 function respawn(s, anywhere) {
-  s.x = anywhere ? rnd(0, 320) : 320 + rnd(0, 120); s.y = rnd(10, 160); s.len = rnd(20, 110);
-  s.spd = rnd(30, 110) / 10; const v = rnd(35, 95); s.c = `rgb(${v},${v},${v})`; return s;
+  s.x = anywhere ? rnd(0, W) : W + rnd(0, 90);
+  s.y = rnd(0, 2) ? rnd(26, 76) : rnd(250, 308);
+  s.len = rnd(16, 80); s.spd = rnd(25, 90) / 10;
+  const v = rnd(35, 95); s.c = `rgb(${v},${v},${v})`; return s;
 }
 function drawStreaks() {
   for (const s of streaks) {
     s.x -= s.spd; if (s.x + s.len < 0) respawn(s, false);
-    fillRect(Math.floor(s.x), Math.floor(s.y), Math.floor(s.len), 1, s.c);
-    fillRect(Math.floor(s.x), Math.floor(s.y), 4, 1, C.GRAY);
+    fillRect(Math.trunc(s.x), s.y, s.len, 1, s.c);
+    fillRect(Math.trunc(s.x), s.y, 4, 1, C.GRAY);
   }
 }
 function batteryIcon() {
-  g.strokeStyle = C.GRAY; g.lineWidth = 1; g.strokeRect(294.5, 6.5, 17, 7);
-  fillRect(312, 8, 2, 4, C.GRAY); fillRect(296, 8, 10, 4, C.WHITE);
+  const x = 146, y = 8;
+  g.strokeStyle = C.GRAY; g.lineWidth = 1; g.strokeRect(x + .5, y + .5, 17, 8);
+  fillRect(x + 18, y + 2, 2, 5, C.GRAY); fillRect(x + 2, y + 2, 10, 5, C.WHITE);
 }
 
 function drawIpomScreen(now) {
-  fillRect(0, 0, 320, 170, C.BG);
+  fillRect(0, 0, W, H, C.BG);
   drawStreaks();
-  const x = 63, B = 98, glitch = (now % 4200) < 140;
-  if (glitch) drawIpom(x - 4, B, C.RED);
-  drawIpom(x, B, C.WHITE);
-  if (glitch) fillRect(0, B - 30 + Math.floor(now / 20) % 12, 320, 3, C.BG);
-  fillRect(x, B + 10, 44, 3, C.RED);
-  const tag = 'IN PURSUIT OF MOTION';
-  textAt(160 - Math.floor(textWidth(tag, 2) / 2), 134, 2, C.GRAY, tag);
-  textAt(8, 6, 1, C.DIM, '01'); batteryIcon();
+  const glitch = (now % 4200) < 130;
+  if (glitch) drawIpom(WM_X - 3, C.ACCENT);
+  drawIpom(glitch ? WM_X + 1 : WM_X, C.WHITE);
+  fillRect(0, WM_BASE - 24, W, 2, C.BG);
+  fillRect(0, WM_BASE - 16, W, 3, C.BG);
+  if (glitch) g.drawImage(cv, 0, WM_TOP + 26, W - 4, 12, 4, WM_TOP + 26, W - 4, 12);
+  bar(WM_X, WM_BASE + 10, 48, 4, C.ACCENT);
+  textAt(WM_X, 202, 2, C.GRAY, 'IN PURSUIT');
+  textAt(WM_X, 222, 2, C.GRAY, 'OF MOTION');
+  batteryIcon();
 }
 function drawQrScreen() {
-  fillRect(0, 0, 320, 170, C.BG);
-  const px = 5, quiet = 2, tile = (25 + 2 * quiet) * px, tx = 12, ty = Math.floor((170 - tile) / 2);
-  fillRect(tx, ty, tile, tile, C.WHITE);
-  QR.forEach((row, r) => [...row].forEach((v, c) => { if (v === '1') fillRect(tx + (quiet + c) * px, ty + (quiet + r) * px, px, px, C.BG); }));
-  const rx = 172;
-  textAt(rx, 34, 3, C.WHITE, 'SCAN'); fillRect(rx, 64, 44, 3, C.RED);
-  textAt(rx, 80, 2, C.WHITE, 'ryanrana.com');
-  textAt(rx, 132, 1, C.GRAY, 'IN PURSUIT OF MOTION');
-  textAt(8, 6, 1, C.DIM, '02'); batteryIcon();
+  fillRect(0, 0, W, H, C.BG);
+  batteryIcon();
+  textCentered(32, 4, C.WHITE, 'SCAN');
+  fillRect(W / 2 - 18, 70, 36, 3, C.ACCENT);
+  const px = 5, top = 86, quiet = Math.floor((W - 25 * px) / 2);
+  fillRect(0, top, W, W, C.WHITE);
+  QR.forEach((row, r) => [...row].forEach((v, c) => { if (v === '1') fillRect(quiet + c * px, top + quiet + r * px, px, px, C.BG); }));
+  textCentered(276, 2, C.WHITE, 'ryanrana.com');
 }
 function drawOff(t) {
-  fillRect(0, 0, 320, 170, C.BG);
-  if (t < 0.5) { const h = Math.max(2, Math.floor(170 * (1 - t * 2))); fillRect(0, 85 - h / 2, 320, h, C.WHITE); }
-  else { const w = Math.floor(320 * (1 - (t - 0.5) * 2)); fillRect(160 - w / 2, 84, w, 2, C.WHITE); }
+  fillRect(0, 0, W, H, C.BG);
+  if (t < 0.5) { const h = Math.max(2, Math.floor(H * (1 - t * 2))); fillRect(0, Math.floor((H - h) / 2), W, h, C.WHITE); }
+  else { const w = Math.floor(W * (1 - (t - 0.5) * 2)); fillRect(Math.floor((W - w) / 2), H / 2 - 1, w, 2, C.WHITE); }
 }
 
-let screen = 0, mode = 'on', offStart = 0, bi = 1;
-const levels = [0.5, 0.8, 1];
-document.getElementById('bKey').onclick = () => { if (mode === 'off') mode = 'on'; else if (mode === 'on') screen ^= 1; };
-document.getElementById('bBoot').onclick = () => { bi = (bi + 1) % 3; cv.style.filter = `brightness(${levels[bi]})`; };
-document.getElementById('bOff').onclick = () => { if (mode === 'on') { mode = 'turning'; offStart = performance.now(); } };
+const AUTO_SLEEP_MS = 45000, levels = [0.5, 0.8, 1];
+let screen = 0, mode = 'on', offStart = 0, bi = 1, lastInput = performance.now();
+const input = () => { lastInput = performance.now(); };
+const sleep = () => { if (mode === 'on') { mode = 'turning'; offStart = performance.now(); } };
+document.getElementById('bKey').onclick = () => { input(); if (mode === 'off') mode = 'on'; else if (mode === 'on') screen ^= 1; };
+document.getElementById('bBoot').onclick = () => { input(); bi = (bi + 1) % 3; cv.style.filter = `brightness(${levels[bi]})`; };
+document.getElementById('bOff').onclick = sleep;
+cv.onclick = () => { if (mode === 'on') { input(); screen ^= 1; } };
 cv.style.filter = `brightness(${levels[bi]})`;
 
 function frame(now) {
-  if (mode === 'turning') { const t = (now - offStart) / 350; if (t >= 1) mode = 'off'; else drawOff(t); }
-  if (mode === 'off') fillRect(0, 0, 320, 170, C.BG);
+  if (mode === 'on' && now - lastInput > AUTO_SLEEP_MS) sleep();
+  if (mode === 'turning') { const t = (now - offStart) / 350; if (t >= 1) mode = 'off'; else drawOff(Math.max(0, t)); }
+  if (mode === 'off') fillRect(0, 0, W, H, C.BG);
   if (mode === 'on') screen === 0 ? drawIpomScreen(now) : drawQrScreen();
   requestAnimationFrame(frame);
 }
