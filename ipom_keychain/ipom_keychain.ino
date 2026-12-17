@@ -7,7 +7,8 @@
             Flash Size: 16MB, PSRAM: OPI PSRAM
 
   Screens
-    1  IPOM wordmark over a pixel network, with motion streaks
+    1  IPOM wordmark in the same pixel space: Mars on the horizon, a rocket on the pad,
+       an astronaut walking by. Switching screens launches the rocket.
     2  QR code -> https://ryanrana.com, built into turning pixel-art Mars (art in qr_art.h);
        a rocket lands, an astronaut walks round the planet, a moon orbits, stars twinkle
 
@@ -44,9 +45,6 @@ const uint8_t  BRIGHTNESS[]  = {50, 130, 255};  // lower = longer battery
 
 // ---------------- Types ----------------
 // Kept above every function: Arduino adds prototypes that need them.
-struct Streak { float x, y, len, spd; uint16_t c; };
-struct Node { float x, y, vx, vy; };
-struct Pulse { int from, to; float t; };
 struct Btn {
   uint8_t pin;
   bool down;
@@ -61,8 +59,8 @@ constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
 const uint16_t C_BG    = rgb(0, 0, 0);
 const uint16_t C_WHITE = rgb(236, 236, 236);
 const uint16_t C_GRAY  = rgb(110, 110, 110);
-const uint16_t C_DIM   = rgb(45, 45, 45);
-const uint16_t C_NODE  = rgb(175, 175, 175);
+const uint16_t C_HALO  = rgb(14, 8, 24);     // the sky's darkest violet
+const uint16_t C_LILAC = rgb(168, 160, 224);  // the stars' middle colour
 const uint16_t C_ACCENT = rgb(ACCENT_RGB);
 
 // The address typed out under the QR code. To change the link itself, run make_art.py.
@@ -107,17 +105,15 @@ void setBacklight(uint8_t value) {   // 0..255
 }
 
 // ---------------- Text ----------------
-void textCentered(int y, uint8_t size, uint16_t c, const char *s) {
-  gfx->setTextSize(size);
-  gfx->setTextColor(c);
-  gfx->setCursor((SCREEN_W - (int)(strlen(s) * 6 * size - size)) / 2, y);
-  gfx->print(s);
-}
 void textAt(int x, int y, uint8_t size, uint16_t c, const char *s) {
   gfx->setTextSize(size);
   gfx->setTextColor(c);
   gfx->setCursor(x, y);
   gfx->print(s);
+}
+void shadowText(int x, int y, uint16_t c, const char *s) {   // size 2, with a dark drop shadow
+  textAt(x + 2, y + 2, 2, C_HALO, s);
+  textAt(x, y, 2, c, s);
 }
 
 // ---------------- IPOM wordmark (pixel blocks, italic) ----------------
@@ -154,87 +150,6 @@ void pixelBar(int x, int y, int n, uint16_t c) {   // a row of n pixel blocks
   for (int i = 0; i < n; i++) gfx->fillRect(x + i * CELL, y, DOT, DOT, c);
 }
 
-// ---------------- Pixel network ----------------
-const int NET_N = 24, NET_TOP = 26, NET_BOT = 182, NET_LINK = 46;   // LINK = how close two nodes connect
-const float PULSE_SPEED = 2.5f;                                     // pixels per frame
-Node nodes[NET_N];
-
-float drift() { return (random(2) ? 1 : -1) * random(15, 50) / 100.0f; }   // slow, under a pixel a frame
-
-void initNet() {
-  for (auto &n : nodes) {
-    n.x = random(0, SCREEN_W - 4);
-    n.y = random(NET_TOP, NET_BOT);
-    n.vx = drift();
-    n.vy = drift();
-  }
-}
-
-float gap(int i, int j) {
-  float dx = nodes[i].x - nodes[j].x, dy = nodes[i].y - nodes[j].y;
-  return sqrtf(dx * dx + dy * dy);
-}
-
-void drawNet() {
-  for (auto &n : nodes) {   // bounce off the edges, so nothing ever jumps
-    n.x += n.vx;
-    n.y += n.vy;
-    if ((n.x < 0 && n.vx < 0) || (n.x > SCREEN_W - 4 && n.vx > 0)) n.vx = -n.vx;
-    if ((n.y < NET_TOP && n.vy < 0) || (n.y > NET_BOT && n.vy > 0)) n.vy = -n.vy;
-  }
-
-  // links fade in and out with distance instead of popping
-  for (int i = 0; i < NET_N; i++)
-    for (int j = i + 1; j < NET_N; j++) {
-      float d = gap(i, j);
-      if (d >= NET_LINK) continue;
-      int v = 105 * min(1.0f, (NET_LINK - d) / 18);
-      if (v > 12)
-        gfx->drawLine((int)nodes[i].x + 1, (int)nodes[i].y + 1, (int)nodes[j].x + 1, (int)nodes[j].y + 1, rgb(v, v, v));
-    }
-  for (auto &n : nodes) gfx->fillRect((int)n.x, (int)n.y, 4, 4, C_NODE);
-
-  // red signals hopping from node to node at a steady speed
-  static Pulse pulses[2] = {{0, 0, 1.0f}, {0, 0, 0.5f}};
-  for (auto &p : pulses) {
-    p.t += PULSE_SPEED / max(1.0f, gap(p.from, p.to));
-    if (p.t >= 1 || gap(p.from, p.to) >= NET_LINK) {
-      p.from = (p.t >= 1 && p.to != p.from) ? p.to : random(NET_N);
-      p.to = p.from;
-      int first = random(NET_N);
-      for (int k = 0; k < NET_N; k++) {
-        int j = (first + k) % NET_N;
-        if (j != p.from && gap(p.from, j) < NET_LINK) { p.to = j; break; }
-      }
-      p.t = 0;
-    }
-    const Node &a = nodes[p.from], &b = nodes[p.to];
-    gfx->fillRect((int)(a.x + (b.x - a.x) * p.t), (int)(a.y + (b.y - a.y) * p.t), 4, 4, C_ACCENT);
-  }
-}
-
-// ---------------- Motion streaks ----------------
-Streak streaks[6];
-
-void respawn(Streak &s, bool anywhere) {
-  s.x = anywhere ? random(0, SCREEN_W) : SCREEN_W + random(0, 90);
-  s.y = random(250, 308);   // below the text; the network owns the top
-  s.len = random(2, 9);                 // length in blocks
-  s.spd = random(25, 90) / 10.0f;
-  int g = random(35, 95);
-  s.c = rgb(g, g, g);
-}
-
-void drawStreaks() {   // snapped to the pixel grid, bright head, fading tail
-  for (auto &s : streaks) {
-    s.x -= s.spd;
-    if (s.x + s.len * CELL < 0) respawn(s, false);
-    int x = (int)s.x / CELL * CELL, y = (int)s.y / CELL * CELL;
-    for (int i = 0; i < (int)s.len; i++)
-      gfx->fillRect(x + i * CELL, y, 4, 4, i == 0 ? C_GRAY : i <= s.len / 2 ? s.c : C_DIM);
-  }
-}
-
 // ---------------- Battery ----------------
 uint32_t battMv = 0;
 
@@ -261,30 +176,6 @@ void batteryIcon() {
   gfx->drawRect(x, y, 18, 9, C_GRAY);
   gfx->fillRect(x + 18, y + 2, 2, 5, C_GRAY);
   gfx->fillRect(x + 2, y + 2, battFill(), 5, battLow() ? C_ACCENT : C_WHITE);
-}
-
-// ---------------- Screens ----------------
-void drawIpomScreen(uint32_t now) {
-  gfx->fillScreen(C_BG);
-  drawStreaks();
-  drawNet();
-  drawIpom(WM_X, C_BG, 2);   // black halo so the letters stay readable
-
-  // every ~4 s the wordmark lunges forward: red echo plus a sliced row
-  bool glitch = (now % 4200) < 130;
-  if (glitch) drawIpom(WM_X - 3, C_ACCENT);
-  drawIpom(WM_X, C_WHITE);
-  if (glitch) {   // knock two rows of blocks one step to the right
-    uint16_t *fb = gfx->getFramebuffer();
-    for (int y = WM_TOP + 4 * CELL; y < WM_TOP + 6 * CELL; y++)
-      memmove(fb + y * SCREEN_W + CELL, fb + y * SCREEN_W, (SCREEN_W - CELL) * sizeof(uint16_t));
-  }
-
-  pixelBar(WM_X, WM_BASE + 10, 8, C_ACCENT);
-  textAt(WM_X, 202, 2, C_GRAY, "IN PURSUIT");
-  textAt(WM_X, 222, 2, C_GRAY, "OF MOTION");
-
-  batteryIcon();
 }
 
 // ---------------- Typewriter ----------------
@@ -419,17 +310,26 @@ void drawAstronaut(uint32_t t) {
   drawSprite(stride ? SPR_ASTRO2 : SPR_ASTRO1, SPR_ASTRO1_W, SPR_ASTRO1_H, 0, x, y, ang);
 }
 
+void drawSky() {
+  for (int i = 0; i < ART_W * ART_H; i++) artPx(i % ART_W, i / ART_W, SKY_PAL[nibble(SKY_ART, i)]);
+}
+
+// Turning Mars: its top `rows` rows, with the top of the planet at art row y0.
+void drawMars(uint32_t now, int y0, int rows) {
+  const uint8_t *planet = PLANET_ART[(now % TURN_MS) * PLANET_FRAMES / TURN_MS];
+  for (int i = 0; i < ART_W * rows; i++) {
+    uint8_t k = nibble(planet, i);
+    if (k) artPx(i % ART_W, y0 + i / ART_W, PLANET_PAL[k]);
+  }
+}
+
 void drawQrScreen(uint32_t now) {
   fb = gfx->getFramebuffer();
   int32_t t = now - typeStart;              // the scene starts over each time this screen opens
-  for (int i = 0; i < ART_W * ART_H; i++) artPx(i % ART_W, i / ART_W, SKY_PAL[nibble(SKY_ART, i)]);
+  drawSky();
   drawStars(now);
   drawMoon(now, false);
-  const uint8_t *planet = PLANET_ART[(now % TURN_MS) * PLANET_FRAMES / TURN_MS];
-  for (int i = 0; i < ART_W * PLANET_H; i++) {
-    uint8_t k = nibble(planet, i);
-    if (k) artPx(i % ART_W, PLANET_Y + i / ART_W, PLANET_PAL[k]);
-  }
+  drawMars(now, PLANET_Y, PLANET_H);
   for (int r = 0; r < QR_N; r++)            // the code, in finer blocks than the art
     for (int c = 0; c < QR_N; c++)
       if (QR_ROWS[r] >> c & 1) gfx->fillRect(QR_SX + c * QR_PX, QR_SY + r * QR_PX, QR_PX, QR_PX, QR_INK);
@@ -446,6 +346,47 @@ void drawQrScreen(uint32_t now) {
     gfx->drawChar(x + i * 12, y, QR_LABEL[i], C_WHITE, C_WHITE);
   }
   if (cursorOn) gfx->fillRect(x + chars * 12 + 1, y - 1, 3, 17, C_ACCENT);
+}
+
+// ---------------- IPOM screen ----------------
+// The same sky. Mars rises at the bottom, a rocket waits on the pad, an astronaut walks the horizon.
+const int HORIZON_ROWS = 28;                  // rows of Mars showing; lower ones hold the QR's light ground
+const int HORIZON_Y = ART_H - HORIZON_ROWS;   // art row of the top of the planet
+const float STROLL_SPEED = 0.12f;             // radians a second
+bool padEmpty = false;                        // true while that rocket is the one lifting off
+
+void drawStroll(uint32_t now) {   // left to right over the horizon, then round the back
+  const float edge = asinf((ART_W + 3 - MARS_X) / MARS_R);
+  const uint32_t lapMs = (2 * edge + HIDDEN) / STROLL_SPEED * 1000;
+  float ang = (now % lapMs) * STROLL_SPEED / 1000.0f - edge;
+  if (ang > edge) return;
+  float x = MARS_X + MARS_R * sinf(ang), y = HORIZON_Y + MARS_R * (1 - cosf(ang));
+  drawSprite((now / 260) & 1 ? SPR_ASTRO2 : SPR_ASTRO1, SPR_ASTRO1_W, SPR_ASTRO1_H, 0, x, y, ang);
+}
+
+void drawIpomScreen(uint32_t now) {
+  fb = gfx->getFramebuffer();
+  drawSky();
+  drawStars(now);
+  drawMars(now, HORIZON_Y, HORIZON_ROWS);
+  if (!padEmpty) drawSprite(SPR_ROCKET, SPR_ROCKET_W, SPR_ROCKET_H, 0, MARS_X, HORIZON_Y, 0);
+  drawStroll(now);
+
+  drawIpom(WM_X, C_HALO, 2);   // dark outline so the letters read over the stars
+
+  // every ~4 s the wordmark lunges forward: red echo plus a sliced row
+  bool glitch = (now % 4200) < 130;
+  if (glitch) drawIpom(WM_X - 3, C_ACCENT);
+  drawIpom(WM_X, C_WHITE);
+  if (glitch)   // knock two rows of blocks one step to the right
+    for (int y = WM_TOP + 4 * CELL; y < WM_TOP + 6 * CELL; y++)
+      memmove(fb + y * SCREEN_W + CELL, fb + y * SCREEN_W, (SCREEN_W - CELL) * sizeof(uint16_t));
+
+  pixelBar(WM_X, WM_BASE + 10, 8, C_ACCENT);
+  shadowText(WM_X, 202, C_LILAC, "IN PURSUIT");
+  shadowText(WM_X, 222, C_LILAC, "OF MOTION");
+
+  batteryIcon();
 }
 
 // ---------------- Switching screens ----------------
@@ -466,9 +407,11 @@ void drawPan(uint32_t now, float p) {
   int off = (int)(H * e), keep = H - off;
   bool up = screen == 1;
   fb = gfx->getFramebuffer();
+  padEmpty = up;                           // going up, the IPOM screen's rocket is the one launching
   drawScreen(screen ^ 1, now);             // the one leaving
   memcpy(panBuf, fb, W * H * BYTES);
   drawScreen(screen, now);                 // the one arriving
+  padEmpty = false;
   if (up) {   // leaving slides down, arriving comes in from the top
     memmove(fb, fb + keep * W, off * W * BYTES);
     memcpy(fb + off * W, panBuf, keep * W * BYTES);
@@ -603,8 +546,6 @@ void setup() {
   analogReadResolution(12);
   readBattery();
   randomSeed(esp_random());
-  for (auto &s : streaks) respawn(s, true);
-  initNet();
   panBuf = (uint16_t *)ps_malloc(SCREEN_W * SCREEN_H * sizeof(uint16_t));   // no PSRAM: switch without the pan
 #if USE_TOUCH
   touchBegin();

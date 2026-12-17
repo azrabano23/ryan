@@ -36,7 +36,7 @@
 // Mirrors ipom_keychain.ino. Change one, change the other.
 const cv = document.getElementById('lcd'), g = cv.getContext('2d');
 const W = 170, H = 320;
-const C = { BG:'#000', WHITE:'#ececec', GRAY:'#6e6e6e', DIM:'#2d2d2d', ACCENT:'#e61e2d' };
+const C = { BG:'#000', WHITE:'#ececec', GRAY:'#6e6e6e', ACCENT:'#e61e2d', HALO:'#0e0818', LILAC:'#a8a0e0' };
 const skyImg = new Image(); skyImg.src = ART.sky;          // the board draws the same pixels from qr_art.h
 const planetImg = new Image(); planetImg.src = ART.planet;
 
@@ -77,82 +77,12 @@ function drawIpom(x, c, grow = 0) {
 }
 function pixelBar(x, y, n, c) { for (let i = 0; i < n; i++) fillRect(x + i * CELL, y, DOT, DOT, c); }
 
-const rnd = (a, b) => a + Math.floor(Math.random() * (b - a));
-
-const NET_N = 24, NET_TOP = 26, NET_BOT = 182, NET_LINK = 46, PULSE_SPEED = 2.5;
-const drift = () => (rnd(0, 2) ? 1 : -1) * rnd(15, 50) / 100;
-const nodes = Array.from({ length: NET_N }, () => ({ x: rnd(0, W - 4), y: rnd(NET_TOP, NET_BOT), vx: drift(), vy: drift() }));
-const gap = (i, j) => Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y);
-const pulses = [1, 0.5].map(t => ({ from: 0, to: 0, t }));
-function drawNet() {
-  for (const n of nodes) {
-    n.x += n.vx; n.y += n.vy;
-    if ((n.x < 0 && n.vx < 0) || (n.x > W - 4 && n.vx > 0)) n.vx = -n.vx;
-    if ((n.y < NET_TOP && n.vy < 0) || (n.y > NET_BOT && n.vy > 0)) n.vy = -n.vy;
-  }
-  for (let i = 0; i < NET_N; i++)
-    for (let j = i + 1; j < NET_N; j++) {
-      const d = gap(i, j);
-      if (d >= NET_LINK) continue;
-      const v = Math.trunc(105 * Math.min(1, (NET_LINK - d) / 18));
-      if (v <= 12) continue;
-      g.strokeStyle = `rgb(${v},${v},${v})`; g.lineWidth = 1; g.beginPath();
-      g.moveTo(Math.trunc(nodes[i].x) + 1.5, Math.trunc(nodes[i].y) + 1.5);
-      g.lineTo(Math.trunc(nodes[j].x) + 1.5, Math.trunc(nodes[j].y) + 1.5); g.stroke();
-    }
-  for (const n of nodes) fillRect(Math.trunc(n.x), Math.trunc(n.y), 4, 4, '#afafaf');
-  for (const p of pulses) {
-    p.t += PULSE_SPEED / Math.max(1, gap(p.from, p.to));
-    if (p.t >= 1 || gap(p.from, p.to) >= NET_LINK) {
-      p.from = (p.t >= 1 && p.to !== p.from) ? p.to : rnd(0, NET_N);
-      p.to = p.from;
-      const first = rnd(0, NET_N);
-      for (let k = 0; k < NET_N; k++) {
-        const j = (first + k) % NET_N;
-        if (j !== p.from && gap(p.from, j) < NET_LINK) { p.to = j; break; }
-      }
-      p.t = 0;
-    }
-    const a = nodes[p.from], b = nodes[p.to];
-    fillRect(Math.trunc(a.x + (b.x - a.x) * p.t), Math.trunc(a.y + (b.y - a.y) * p.t), 4, 4, C.ACCENT);
-  }
-}
-
-const streaks = Array.from({ length: 6 }, () => respawn({}, true));
-function respawn(s, anywhere) {
-  s.x = anywhere ? rnd(0, W) : W + rnd(0, 90);
-  s.y = rnd(250, 308);
-  s.len = rnd(2, 9); s.spd = rnd(25, 90) / 10;
-  const v = rnd(35, 95); s.c = `rgb(${v},${v},${v})`; return s;
-}
-function drawStreaks() {
-  for (const s of streaks) {
-    s.x -= s.spd; if (s.x + s.len * CELL < 0) respawn(s, false);
-    const x = Math.trunc(s.x / CELL) * CELL, y = Math.trunc(s.y / CELL) * CELL;
-    for (let i = 0; i < s.len; i++)
-      fillRect(x + i * CELL, y, 4, 4, i === 0 ? C.GRAY : i <= s.len / 2 ? s.c : C.DIM);
-  }
-}
 function batteryIcon() {
   const x = 146, y = 8;
   g.strokeStyle = C.GRAY; g.lineWidth = 1; g.strokeRect(x + .5, y + .5, 17, 8);
   fillRect(x + 18, y + 2, 2, 5, C.GRAY); fillRect(x + 2, y + 2, 10, 5, C.WHITE);
 }
 
-function drawIpomScreen(now) {
-  fillRect(0, 0, W, H, C.BG);
-  drawStreaks();
-  drawNet();
-  drawIpom(WM_X, C.BG, 2);
-  const glitch = (now % 4200) < 130;
-  if (glitch) drawIpom(WM_X - 3, C.ACCENT);
-  drawIpom(WM_X, C.WHITE);
-  if (glitch) g.drawImage(cv, 0, WM_TOP + 4 * CELL, W - CELL, 2 * CELL, CELL, WM_TOP + 4 * CELL, W - CELL, 2 * CELL);
-  pixelBar(WM_X, WM_BASE + 10, 8, C.ACCENT);
-  textAt(WM_X, 202, 2, C.GRAY, 'IN PURSUIT');
-  textAt(WM_X, 222, 2, C.GRAY, 'OF MOTION');
-  batteryIcon();
-}
 const LABEL = 'ryanrana.com', TYPE_MS = 100, SETTLE_MS = 2000;
 let typeStart = 0;
 function typedChars(now) {
@@ -246,14 +176,45 @@ function drawAstronaut(t) {
   const [x, y] = surface(ang, lift);
   sprite(stride ? ART.sprites.ASTRO2 : ART.sprites.ASTRO1, 0, x, y, ang);
 }
+// ---- IPOM screen: the same sky, Mars rising at the bottom, a rocket on the pad, an astronaut strolling by
+const HORIZON_ROWS = 28, HORIZON_Y = ART.h - HORIZON_ROWS, STROLL_SPEED = 0.12;
+let padEmpty = false;   // true while that rocket is the one lifting off
+const shadowText = (x, y, c, s) => { textAt(x + 2, y + 2, 2, C.HALO, s); textAt(x, y, 2, c, s); };
+function drawMars(now, y0, rows) {
+  const f = Math.floor((now % TURN_MS) * ART.frames / TURN_MS);
+  g.drawImage(planetImg, 0, f * ART.planetH, ART.w, rows, 0, y0 * 2, W, rows * 2);
+}
+function drawStroll(now) {
+  const edge = Math.asin((ART.w + 3 - ART.cx) / ART.r), lapMs = Math.trunc((2 * edge + HIDDEN) / STROLL_SPEED * 1000);
+  const ang = (now % lapMs) * STROLL_SPEED / 1000 - edge;
+  if (ang > edge) return;
+  const x = ART.cx + ART.r * Math.sin(ang), y = HORIZON_Y + ART.r * (1 - Math.cos(ang));
+  sprite(Math.floor(now / 260) % 2 ? ART.sprites.ASTRO2 : ART.sprites.ASTRO1, 0, x, y, ang);
+}
+function drawIpomScreen(now) {
+  g.imageSmoothingEnabled = false;
+  g.drawImage(skyImg, 0, 0, W, H);
+  drawStars(now);
+  drawMars(now, HORIZON_Y, HORIZON_ROWS);
+  if (!padEmpty) sprite(ART.sprites.ROCKET, 0, ART.cx, HORIZON_Y, 0);
+  drawStroll(now);
+  drawIpom(WM_X, C.HALO, 2);
+  const glitch = (now % 4200) < 130;
+  if (glitch) drawIpom(WM_X - 3, C.ACCENT);
+  drawIpom(WM_X, C.WHITE);
+  if (glitch) g.drawImage(cv, 0, WM_TOP + 4 * CELL, W - CELL, 2 * CELL, CELL, WM_TOP + 4 * CELL, W - CELL, 2 * CELL);
+  pixelBar(WM_X, WM_BASE + 10, 8, C.ACCENT);
+  shadowText(WM_X, 202, C.LILAC, 'IN PURSUIT');
+  shadowText(WM_X, 222, C.LILAC, 'OF MOTION');
+  batteryIcon();
+}
 function drawQrScreen(now) {
   const t = now - typeStart;
   g.imageSmoothingEnabled = false;
   g.drawImage(skyImg, 0, 0, W, H);
   drawStars(now);
   drawMoon(now, false);
-  const f = Math.floor((now % TURN_MS) * ART.frames / TURN_MS);
-  g.drawImage(planetImg, 0, f * ART.planetH, ART.w, ART.planetH, 0, ART.planetY * 2, W, ART.planetH * 2);
+  drawMars(now, ART.planetY, ART.planetH);
   const q = ART.qr;
   q.rows.forEach((bits, r) => { for (let c = 0; bits >> c; c++) if (bits >> c & 1) fillRect(q.x + c * q.px, q.y + r * q.px, q.px, q.px, q.ink); });
   drawMoon(now, true);
@@ -281,9 +242,11 @@ const flip = () => { screen ^= 1; panStart = performance.now(); typeStart = panS
 const drawScreen = (s, now) => s === 0 ? drawIpomScreen(now) : drawQrScreen(now);
 function drawPan(now, p) {
   const e = p * p * (3 - 2 * p), up = screen === 1, off = Math.round(H * e);
+  padEmpty = up;   // going up, the IPOM screen's rocket is the one launching
   for (const [s, y] of [[screen ^ 1, up ? off : -off], [screen, up ? off - H : H - off]]) {
     g.save(); g.beginPath(); g.rect(0, y, W, H); g.clip(); g.translate(0, y); drawScreen(s, now); g.restore();
   }
+  padEmpty = false;
   if (up) {   // the rocket climbs past the camera
     const y = ART.h + 14 - (ART.h + 30) * p * p;
     sprite(Math.floor(now / 80) % 2 ? ART.sprites.FIRE1 : ART.sprites.FIRE2, 4, ART.w / 2, y, 0);
