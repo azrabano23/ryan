@@ -74,19 +74,52 @@ const WM = [
   "11.11....11111.11...11",
   "11.11.....111..11...11",
 ];
-function drawIpom(x, c) {
+function drawIpom(x, c, grow = 0) {
   WM.forEach((row, r) => {
     const lean = 13 - r;
-    [...row].forEach((v, i) => { if (v === '1') fillRect(x + lean + i * CELL, WM_TOP + r * CELL, DOT, DOT, c); });
+    [...row].forEach((v, i) => { if (v === '1') fillRect(x + lean + i * CELL - grow, WM_TOP + r * CELL - grow, DOT + 2 * grow, DOT + 2 * grow, c); });
   });
 }
 function pixelBar(x, y, n, c) { for (let i = 0; i < n; i++) fillRect(x + i * CELL, y, DOT, DOT, c); }
 
 const rnd = (a, b) => a + Math.floor(Math.random() * (b - a));
-const streaks = Array.from({ length: 10 }, () => respawn({}, true));
+
+const NET_N = 18, NET_TOP = 28, NET_BOT = 180, NET_LINK = 50;
+const nodes = Array.from({ length: NET_N }, () => ({ x: rnd(0, W), y: rnd(NET_TOP, NET_BOT), vx: -rnd(2, 9) / 10, vy: rnd(-4, 5) / 10 }));
+const linked = (i, j) => (nodes[i].x - nodes[j].x) ** 2 + (nodes[i].y - nodes[j].y) ** 2 < NET_LINK * NET_LINK;
+const snap = v => Math.trunc(Math.trunc(v) / 3) * 3;
+let from = 0, to = 0, t = 1;
+function drawNet() {
+  for (const n of nodes) {
+    n.x += n.vx; n.y += n.vy;
+    if (n.x < -DOT) n.x += W + DOT;
+    if ((n.y < NET_TOP && n.vy < 0) || (n.y > NET_BOT && n.vy > 0)) n.vy = -n.vy;
+  }
+  for (let i = 0; i < NET_N; i++)
+    for (let j = i + 1; j < NET_N; j++) {
+      if (!linked(i, j)) continue;
+      const dx = nodes[j].x - nodes[i].x, dy = nodes[j].y - nodes[i].y;
+      const steps = Math.trunc(Math.max(Math.abs(dx), Math.abs(dy)) / 6);
+      for (let k = 1; k < steps; k++) fillRect(snap(nodes[i].x + dx * k / steps), snap(nodes[i].y + dy * k / steps), 2, 2, '#505050');
+    }
+  for (const n of nodes) fillRect(snap(n.x), snap(n.y), DOT, DOT, C.GRAY);
+  t += 0.08;
+  if (t >= 1 || !linked(from, to)) {
+    from = (t >= 1 && to !== from) ? to : rnd(0, NET_N);
+    to = from;
+    const first = rnd(0, NET_N);
+    for (let k = 0; k < NET_N; k++) {
+      const j = (first + k) % NET_N;
+      if (j !== from && linked(from, j)) { to = j; break; }
+    }
+    t = 0;
+  }
+  fillRect(snap(nodes[from].x + (nodes[to].x - nodes[from].x) * t), snap(nodes[from].y + (nodes[to].y - nodes[from].y) * t), DOT, DOT, C.ACCENT);
+}
+const streaks = Array.from({ length: 6 }, () => respawn({}, true));
 function respawn(s, anywhere) {
   s.x = anywhere ? rnd(0, W) : W + rnd(0, 90);
-  s.y = rnd(0, 2) ? rnd(26, 76) : rnd(250, 308);
+  s.y = rnd(250, 308);
   s.len = rnd(2, 9); s.spd = rnd(25, 90) / 10;
   const v = rnd(35, 95); s.c = `rgb(${v},${v},${v})`; return s;
 }
@@ -107,6 +140,8 @@ function batteryIcon() {
 function drawIpomScreen(now) {
   fillRect(0, 0, W, H, C.BG);
   drawStreaks();
+  drawNet();
+  drawIpom(WM_X, C.BG, 2);
   const glitch = (now % 4200) < 130;
   if (glitch) drawIpom(WM_X - 3, C.ACCENT);
   drawIpom(WM_X, C.WHITE);

@@ -7,7 +7,7 @@
             Flash Size: 16MB, PSRAM: OPI PSRAM
 
   Screens
-    1  IPOM wordmark with motion streaks
+    1  IPOM wordmark over a pixel network, with motion streaks
     2  QR code -> https://ryanrana.com
 
   Controls
@@ -43,6 +43,7 @@ const uint8_t  BRIGHTNESS[]  = {50, 130, 255};  // lower = longer battery
 // ---------------- Types ----------------
 // Kept above every function: Arduino adds prototypes that need them.
 struct Streak { float x, y, len, spd; uint16_t c; };
+struct Node { float x, y, vx, vy; };
 struct Btn {
   uint8_t pin;
   bool down;
@@ -58,6 +59,7 @@ const uint16_t C_BG    = rgb(0, 0, 0);
 const uint16_t C_WHITE = rgb(236, 236, 236);
 const uint16_t C_GRAY  = rgb(110, 110, 110);
 const uint16_t C_DIM   = rgb(45, 45, 45);
+const uint16_t C_LINK  = rgb(80, 80, 80);
 const uint16_t C_ACCENT = rgb(ACCENT_RGB);
 
 // QR code for "https://ryanrana.com" (25x25, error correction M).
@@ -165,11 +167,12 @@ const char *WM[WM_ROWS] = {   // I, P, O, M
 };
 
 // x = left edge at the baseline. About 145 px wide including the lean.
-void drawIpom(int x, uint16_t c) {
+// grow > 0 fattens every block: used to cut a black halo out of the network behind.
+void drawIpom(int x, uint16_t c, int grow = 0) {
   for (int r = 0; r < WM_ROWS; r++) {
     int lean = WM_ROWS - 1 - r;   // 1 px per row
     for (int i = 0; WM[r][i]; i++)
-      if (WM[r][i] == '1') gfx->fillRect(x + lean + i * CELL, WM_TOP + r * CELL, DOT, DOT, c);
+      if (WM[r][i] == '1') gfx->fillRect(x + lean + i * CELL - grow, WM_TOP + r * CELL - grow, DOT + 2 * grow, DOT + 2 * grow, c);
   }
 }
 
@@ -177,13 +180,68 @@ void pixelBar(int x, int y, int n, uint16_t c) {   // a row of n pixel blocks
   for (int i = 0; i < n; i++) gfx->fillRect(x + i * CELL, y, DOT, DOT, c);
 }
 
+// ---------------- Pixel network ----------------
+const int NET_N = 18, NET_TOP = 28, NET_BOT = 180, NET_LINK = 50;   // LINK = how close two nodes connect
+Node nodes[NET_N];
+
+void initNet() {
+  for (auto &n : nodes) {
+    n.x = random(0, SCREEN_W);
+    n.y = random(NET_TOP, NET_BOT);
+    n.vx = -random(2, 9) / 10.0f;   // drifts left, like the streaks
+    n.vy = random(-4, 5) / 10.0f;
+  }
+}
+
+bool linked(int i, int j) {
+  float dx = nodes[i].x - nodes[j].x, dy = nodes[i].y - nodes[j].y;
+  return dx * dx + dy * dy < NET_LINK * NET_LINK;
+}
+
+int snap(float v) { return (int)v / 3 * 3; }   // keeps everything on a pixel grid
+
+void drawNet() {
+  for (auto &n : nodes) {
+    n.x += n.vx;
+    n.y += n.vy;
+    if (n.x < -DOT) n.x += SCREEN_W + DOT;
+    if ((n.y < NET_TOP && n.vy < 0) || (n.y > NET_BOT && n.vy > 0)) n.vy = -n.vy;
+  }
+
+  for (int i = 0; i < NET_N; i++)
+    for (int j = i + 1; j < NET_N; j++) {
+      if (!linked(i, j)) continue;
+      float dx = nodes[j].x - nodes[i].x, dy = nodes[j].y - nodes[i].y;
+      int steps = max(fabsf(dx), fabsf(dy)) / 6;
+      for (int k = 1; k < steps; k++)
+        gfx->fillRect(snap(nodes[i].x + dx * k / steps), snap(nodes[i].y + dy * k / steps), 2, 2, C_LINK);
+    }
+  for (auto &n : nodes) gfx->fillRect(snap(n.x), snap(n.y), DOT, DOT, C_GRAY);
+
+  // one red signal hopping from node to node
+  static int from = 0, to = 0;
+  static float t = 1;
+  t += 0.08f;
+  if (t >= 1 || !linked(from, to)) {
+    from = (t >= 1 && to != from) ? to : random(NET_N);
+    to = from;
+    int first = random(NET_N);
+    for (int k = 0; k < NET_N; k++) {
+      int j = (first + k) % NET_N;
+      if (j != from && linked(from, j)) { to = j; break; }
+    }
+    t = 0;
+  }
+  gfx->fillRect(snap(nodes[from].x + (nodes[to].x - nodes[from].x) * t),
+                snap(nodes[from].y + (nodes[to].y - nodes[from].y) * t), DOT, DOT, C_ACCENT);
+}
+
 // ---------------- Motion streaks ----------------
-Streak streaks[10];
+Streak streaks[6];
 
 void respawn(Streak &s, bool anywhere) {
   s.x = anywhere ? random(0, SCREEN_W) : SCREEN_W + random(0, 90);
-  // two lanes, above and below the wordmark
-  s.y = random(2) ? random(26, 76) : random(250, 308);
+  s.y = random(250, 308);   // below the text; the network owns the top
   s.len = random(2, 9);                 // length in blocks
   s.spd = random(25, 90) / 10.0f;
   int g = random(35, 95);
@@ -232,6 +290,8 @@ void batteryIcon() {
 void drawIpomScreen(uint32_t now) {
   gfx->fillScreen(C_BG);
   drawStreaks();
+  drawNet();
+  drawIpom(WM_X, C_BG, 2);   // black halo so the letters stay readable
 
   // every ~4 s the wordmark lunges forward: red echo plus a sliced row
   bool glitch = (now % 4200) < 130;
@@ -394,6 +454,7 @@ void setup() {
   readBattery();
   randomSeed(esp_random());
   for (auto &s : streaks) respawn(s, true);
+  initNet();
 #if USE_TOUCH
   touchBegin();
 #endif
