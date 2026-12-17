@@ -76,39 +76,42 @@ function pixelBar(x, y, n, c) { for (let i = 0; i < n; i++) fillRect(x + i * CEL
 
 const rnd = (a, b) => a + Math.floor(Math.random() * (b - a));
 
-const NET_N = 30, NET_TOP = 24, NET_BOT = 182, NET_LINK = 44;
-const nodes = Array.from({ length: NET_N }, () => ({ x: rnd(0, W), y: rnd(NET_TOP, NET_BOT), vx: -rnd(2, 9) / 10, vy: rnd(-4, 5) / 10 }));
-const linked = (i, j) => (nodes[i].x - nodes[j].x) ** 2 + (nodes[i].y - nodes[j].y) ** 2 < NET_LINK * NET_LINK;
-const snap = v => Math.trunc(Math.trunc(v) / 3) * 3;
-const pulses = [1, 0.66, 0.33].map(t => ({ from: 0, to: 0, t }));
+const NET_N = 24, NET_TOP = 26, NET_BOT = 182, NET_LINK = 46, PULSE_SPEED = 2.5;
+const drift = () => (rnd(0, 2) ? 1 : -1) * rnd(15, 50) / 100;
+const nodes = Array.from({ length: NET_N }, () => ({ x: rnd(0, W - 4), y: rnd(NET_TOP, NET_BOT), vx: drift(), vy: drift() }));
+const gap = (i, j) => Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y);
+const pulses = [1, 0.5].map(t => ({ from: 0, to: 0, t }));
 function drawNet() {
   for (const n of nodes) {
     n.x += n.vx; n.y += n.vy;
-    if (n.x < -DOT) n.x += W + DOT;
+    if ((n.x < 0 && n.vx < 0) || (n.x > W - 4 && n.vx > 0)) n.vx = -n.vx;
     if ((n.y < NET_TOP && n.vy < 0) || (n.y > NET_BOT && n.vy > 0)) n.vy = -n.vy;
   }
   for (let i = 0; i < NET_N; i++)
     for (let j = i + 1; j < NET_N; j++) {
-      if (!linked(i, j)) continue;
-      const dx = nodes[j].x - nodes[i].x, dy = nodes[j].y - nodes[i].y;
-      const steps = Math.trunc(Math.max(Math.abs(dx), Math.abs(dy)) / 4);
-      for (let k = 1; k < steps; k++) fillRect(snap(nodes[i].x + dx * k / steps), snap(nodes[i].y + dy * k / steps), 2, 2, '#707070');
+      const d = gap(i, j);
+      if (d >= NET_LINK) continue;
+      const v = Math.trunc(105 * Math.min(1, (NET_LINK - d) / 18));
+      if (v <= 12) continue;
+      g.strokeStyle = `rgb(${v},${v},${v})`; g.lineWidth = 1; g.beginPath();
+      g.moveTo(Math.trunc(nodes[i].x) + 1.5, Math.trunc(nodes[i].y) + 1.5);
+      g.lineTo(Math.trunc(nodes[j].x) + 1.5, Math.trunc(nodes[j].y) + 1.5); g.stroke();
     }
-  for (const n of nodes) fillRect(snap(n.x), snap(n.y), DOT, DOT, '#afafaf');
+  for (const n of nodes) fillRect(Math.trunc(n.x), Math.trunc(n.y), 4, 4, '#afafaf');
   for (const p of pulses) {
-    p.t += 0.08;
-    if (p.t >= 1 || !linked(p.from, p.to)) {
+    p.t += PULSE_SPEED / Math.max(1, gap(p.from, p.to));
+    if (p.t >= 1 || gap(p.from, p.to) >= NET_LINK) {
       p.from = (p.t >= 1 && p.to !== p.from) ? p.to : rnd(0, NET_N);
       p.to = p.from;
       const first = rnd(0, NET_N);
       for (let k = 0; k < NET_N; k++) {
         const j = (first + k) % NET_N;
-        if (j !== p.from && linked(p.from, j)) { p.to = j; break; }
+        if (j !== p.from && gap(p.from, j) < NET_LINK) { p.to = j; break; }
       }
       p.t = 0;
     }
     const a = nodes[p.from], b = nodes[p.to];
-    fillRect(snap(a.x + (b.x - a.x) * p.t), snap(a.y + (b.y - a.y) * p.t), DOT, DOT, C.ACCENT);
+    fillRect(Math.trunc(a.x + (b.x - a.x) * p.t), Math.trunc(a.y + (b.y - a.y) * p.t), 4, 4, C.ACCENT);
   }
 }
 
@@ -147,17 +150,14 @@ function drawIpomScreen(now) {
   textAt(WM_X, 222, 2, C.GRAY, 'OF MOTION');
   batteryIcon();
 }
-const LABEL = 'ryanrana.com', TYPE_MS = 100, ERASE_MS = 60, HOLD_MS = 2500, PAUSE_MS = 700;
+const LABEL = 'ryanrana.com', TYPE_MS = 100, SETTLE_MS = 2000;
 let typeStart = 0;
 function typedChars(now) {
-  const len = LABEL.length, typing = len * TYPE_MS, erasing = len * ERASE_MS;
-  let t = (now - typeStart) % (typing + HOLD_MS + erasing + PAUSE_MS);
-  if (t < typing) return [Math.floor(t / TYPE_MS), true];
-  t -= typing;
-  if (t < HOLD_MS) return [len, Math.floor(t / 500) % 2 === 0];
-  t -= HOLD_MS;
-  if (t < erasing) return [len - 1 - Math.floor(t / ERASE_MS), true];
-  return [0, Math.floor((t - erasing) / 500) % 2 === 0];
+  const len = LABEL.length;
+  let t = now - typeStart;
+  if (t < len * TYPE_MS) return [Math.max(0, Math.floor(t / TYPE_MS)), true];
+  t -= len * TYPE_MS;
+  return [len, t < SETTLE_MS && Math.floor(t / 500) % 2 === 0];
 }
 function drawQrScreen(now) {
   const [chars, cursorOn] = typedChars(now);

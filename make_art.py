@@ -1,106 +1,102 @@
 #!/usr/bin/env python3
-"""Draw the QR screen: round pixel dots on a moon, a red swoosh across it, black space around.
+"""Draw the QR screen: Trouvelot's 1877 Mars in big pixels, with the QR code built from the same pixels.
 
     pip install pillow
     python3 make_art.py                     # https://ryanrana.com
     python3 make_art.py "https://your.link"
 
 Writes ipom_keychain/qr_art.h (for the board) and art/qr_art.js (for preview.html).
-Flat colours only: dark dots on a pale moon, so phones can read it. Scan a new one before flashing.
+Everything sits on one 6 px grid, the size of a QR module, so the code is part of the planet.
+Scan a new one with a phone before flashing.
 """
-import base64, io, math, random, sys
-from PIL import Image, ImageDraw
+import base64, bisect, io, math, sys
+from PIL import Image, ImageDraw, ImageOps
 from make_qr import encode
 
 W, H = 170, 320
-VERSION, LEVEL = 2, 'Q'          # 25 modules, a quarter of it can be lost and still read
-MOD = 6                          # pixels per module
-EYE_ROUND = (4, 2, 1)            # corner radius of the three eyes, outside to inside
-MOON_X, MOON_Y, MOON_R = 85, 142, 112
+CELL = 6                          # one big pixel = one QR module
+GAP_SHADE = 0.88                  # the 1 px seam round each pixel, as a fraction of its colour
+MARS_X, MARS_Y, MARS_R = 85, 142, 112
+EQUALIZE = 0.85                   # 0 = the painting's own tones, 1 = stretch them evenly
+SHADOW = 0.55                     # how dark the lower right of the planet falls, for roundness
+ART = 'art/mars.jpg'
+ART_CENTRE, ART_RADIUS = (481, 371), 236          # the disc inside the scanned plate
 
-SPACE = (0, 0, 0)
-MOON = (224, 224, 216)           # pale surface: the "light" modules
-CRATER = (192, 194, 196)         # flat crater floor
-INK = (16, 20, 44)               # dots on the surface
-INK_CRATER = (66, 72, 112)       # dots inside a crater
-RED = (196, 16, 40)              # dots on the swoosh
-PINK = (246, 184, 184)           # its pale ribbon, light enough to count as "light"
-SHADE = (196, 197, 196)          # shadowed edge of the moon
-CRATERS = [(48, 112, 24), (116, 168, 31), (112, 92, 14), (50, 192, 13), (142, 130, 9),
-           (80, 148, 8), (30, 160, 9), (92, 236, 11), (60, 48, 10), (112, 52, 5),
-           (54, 232, 5), (132, 222, 7), (84, 41, 4)]             # x, y, radius
+SKY = (14, 13, 26)
+LIGHT = ((172, 70, 38), (255, 230, 200))         # ramp for the planet and "light" modules
+DARK = ((20, 3, 6), (72, 16, 10))                 # ramp for "dark" modules
 
-# the swoosh: a tapered curve that runs between the corner eyes, so it never covers one
-P0, P1, P2 = (-10, 180), (78, 168), (182, 96)
-CURVE = [(((1 - t) ** 2) * P0[0] + 2 * (1 - t) * t * P1[0] + t * t * P2[0],
-          ((1 - t) ** 2) * P0[1] + 2 * (1 - t) * t * P1[1] + t * t * P2[1],
-          2 + 8 * math.sin(math.pi * t) ** 0.7)            # half-width: thin tips, fat middle
-         for t in (i / 240 for i in range(241))]
+def ramp(pair, t):
+    lo, hi = pair
+    return tuple(int(a + (b - a) * t) for a, b in zip(lo, hi))
 
-def on_swoosh(x, y):
-    return any(math.hypot(x - cx, y - cy) <= w for cx, cy, w in CURVE)
-
-def in_moon(x, y):
-    return math.hypot(x - MOON_X, y - MOON_Y) <= MOON_R + 0.4
-
-def in_crater(x, y):
-    return any(math.hypot(x - cx, y - cy) <= r + 0.4 for cx, cy, r in CRATERS)
-
-def dot(d, x, y, colour):        # round pixel dot: a module-sized square without its corners
-    e = MOD - 1
-    d.rectangle((x + 1, y, x + e - 1, y + e), fill=colour)
-    d.rectangle((x, y + 1, x + e, y + e - 1), fill=colour)
+# a small rocket heading up and to the right: body, window, fins, flame, trail
+ROCKET = ("......ww",
+          ".....www",
+          "..r.wbw.",
+          "..rwww..",
+          "...wwrr.",
+          "..of.r..",
+          ".of.....",
+          "o.......")
+ROCKET_INK = {'w': (240, 238, 232), 'b': (70, 130, 220), 'r': (230, 30, 45),
+              'o': (255, 150, 40), 'f': (255, 214, 90)}
 
 def paint(text):
-    qr = encode(text, level=LEVEL, version=VERSION)
+    qr = encode(text, level='Q', version=2)
     n = len(qr)
-    x0 = (W - n * MOD) // 2
-    y0 = MOON_Y - n * MOD // 2
-    img = Image.new('RGB', (W, H), SPACE)
+    x0 = (W - n * CELL) // 2
+    y0 = MARS_Y - n * CELL // 2
+    gx0, gy0 = x0 % CELL - CELL, y0 % CELL - CELL          # grid lines up with the code
+    cols, rows = (W - gx0) // CELL + 1, (H - gy0) // CELL + 1
+
+    # one brightness per big pixel, averaged from the painting
+    k = ART_RADIUS / MARS_R
+    ax, ay = ART_CENTRE[0] + (gx0 - MARS_X) * k, ART_CENTRE[1] + (gy0 - MARS_Y) * k
+    plate = Image.open(ART).convert('L')
+    tones = plate.resize((cols, rows), Image.BOX, box=(ax, ay, ax + cols * CELL * k, ay + rows * CELL * k))
+    inside = [(c, r) for r in range(rows) for c in range(cols)
+              if (gx0 + c * CELL + 3 - MARS_X) ** 2 + (gy0 + r * CELL + 3 - MARS_Y) ** 2 <= MARS_R ** 2]
+    values = sorted(tones.getpixel(p) for p in inside)
+    lo, hi = values[0], values[-1]
+    planet = set(inside)
+
+    def tone(c, r):   # 0..1 brightness of one big pixel: painting detail, then a soft shadow
+        v = tones.getpixel((c, r))
+        t = (v - lo) / max(1, hi - lo)
+        t += (min(1.0, bisect.bisect_left(values, v) / len(values)) - t) * EQUALIZE
+        x, y = gx0 + c * CELL + 3 - (MARS_X - 34), gy0 + r * CELL + 3 - (MARS_Y - 44)
+        fall = min(1.0, max(0.0, (math.hypot(x, y) - 50) / (MARS_R + 10)))
+        return min(1.0, max(0.0, t * (1 - SHADOW * fall) + 0.04))
+
+    img = Image.new('RGB', (W, H), SKY)
     d = ImageDraw.Draw(img)
 
-    rng = random.Random(7)       # same sky every run
-    for _ in range(90):
-        x, y = rng.randrange(3, W - 4), rng.randrange(3, H - 4)
-        if math.hypot(x - MOON_X, y - MOON_Y) < MOON_R + 6 or 272 < y < 306 or (x > 135 and y < 24):
-            continue
-        g = rng.choice((80, 80, 120, 200))
-        d.rectangle((x, y, x + (g > 100), y + (g > 100)), fill=(g, g, g))
-    for x, y in ((24, 22), (146, 254), (38, 262), (108, 14)):     # a few bright pixel stars
-        d.rectangle((x - 3, y, x + 4, y + 1), fill=(236, 236, 236))
-        d.rectangle((x, y - 3, x + 1, y + 4), fill=(236, 236, 236))
+    def block(x, y, colour):
+        d.rectangle((x, y, x + CELL - 1, y + CELL - 1), fill=tuple(int(v * GAP_SHADE) for v in colour))
+        d.rectangle((x, y, x + CELL - 2, y + CELL - 2), fill=colour)
 
-    for y in range(H):
-        for x in range(W):
-            if in_moon(x, y):
-                lit = math.hypot(x - MOON_X + 7, y - MOON_Y + 7) <= MOON_R
-                base = PINK if on_swoosh(x, y) else CRATER if in_crater(x, y) else MOON if lit else SHADE
-                img.putpixel((x, y), base)
-            elif on_swoosh(x, y):
-                img.putpixel((x, y), RED)
+    for r in range(rows):
+        for c in range(cols):
+            x, y = gx0 + c * CELL, gy0 + r * CELL
+            mc, mr = (x - x0) // CELL, (y - y0) // CELL
+            t = tone(c, r)
+            if 0 <= mc < n and 0 <= mr < n and qr[mr][mc]:
+                block(x, y, ramp(DARK, t))
+            elif (c, r) in planet:
+                block(x, y, ramp(LIGHT, t))
 
-    def finder(r, c):
-        return (r < 7 and c < 7) or (r < 7 and c >= n - 7) or (r >= n - 7 and c < 7)
+    # stars, on the same grid
+    for x, y, g in ((10, 1, 200), (20, 46, 90), (27, 48, 90), (2, 43, 140), (4, 46, 220), (13, 49, 100),
+                    (25, 44, 180), (8, 52, 90), (18, 2, 90), (1, 4, 120), (22, 51, 130)):
+        sx, sy = gx0 + x * CELL, gy0 + y * CELL
+        if (x, y) not in planet:
+            d.rectangle((sx + 2, sy + 2, sx + 3, sy + 3), fill=(g, g, g))
 
-    def align(r, c):   # the small fourth square that versions 2 and 3 carry
-        return n - 9 <= r <= n - 5 and n - 9 <= c <= n - 5
-
-    for r in range(n):
-        for c in range(n):
-            if not qr[r][c] or finder(r, c):
-                continue
-            x, y = x0 + c * MOD, y0 + r * MOD
-            mx, my = x + 2, y + 2
-            if align(r, c):
-                d.rectangle((x, y, x + MOD - 1, y + MOD - 1), fill=INK)
-                continue
-            dot(d, x, y, RED if on_swoosh(mx, my) else INK_CRATER if in_crater(mx, my) else INK)
-
-    for r, c in ((0, 0), (0, n - 7), (n - 7, 0)):     # rounded corner eyes
-        x, y, s = x0 + c * MOD, y0 + r * MOD, 7 * MOD
-        d.rounded_rectangle((x, y, x + s - 1, y + s - 1), radius=EYE_ROUND[0], fill=INK)
-        d.rounded_rectangle((x + MOD, y + MOD, x + s - MOD - 1, y + s - MOD - 1), radius=EYE_ROUND[1], fill=MOON)
-        d.rounded_rectangle((x + 2 * MOD, y + 2 * MOD, x + s - 2 * MOD - 1, y + s - 2 * MOD - 1), radius=EYE_ROUND[2], fill=INK)
+    for j, row in enumerate(ROCKET):
+        for i, ch in enumerate(row):
+            if ch in ROCKET_INK:
+                d.rectangle((7 + i * 4, 8 + j * 4, 10 + i * 4, 11 + j * 4), fill=ROCKET_INK[ch])
     return img
 
 def to565(c):

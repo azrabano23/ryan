@@ -2,7 +2,7 @@
 
 in pursuit of motion. a tiny screen on your belt loop.
 
-two screens: the ipom logo over a pixel network, and a pixel-dot moon qr code to ryanrana.com.
+two screens: the ipom logo over a pixel network, and a pixel mars qr code to ryanrana.com.
 
 ## buttons
 
@@ -51,14 +51,16 @@ open `preview.html` in a browser to mess with the look without the board.
 
 ## the qr screen
 
-`make_art.py` draws the qr screen (moon, red swoosh, stars) and writes `ipom_keychain/qr_art.h` for the board and `art/qr_art.js` for the preview:
+`make_art.py` pixelates a painting of mars, builds the qr code out of the same pixels, and writes `ipom_keychain/qr_art.h` for the board and `art/qr_art.js` for the preview:
 
 ```
 pip install pillow
 python3 make_art.py "https://ryanrana.com"
 ```
 
-colours and craters are at the top of the script. scan a new one with a phone before flashing. the code points straight at the link (no redirect service, nothing to sign up for), so it works as long as the site is up.
+colours are at the top of the script. scan a new one with a phone before flashing. the code points straight at the link (no redirect service, nothing to sign up for), so it works as long as the site is up.
+
+the painting is étienne trouvelot's *the planet mars* (observed 1877, published 1881-82), [via wikimedia commons](https://commons.wikimedia.org/wiki/File:%C3%89tienne_L%C3%A9opold_Trouvelot,_%E2%80%9CThe_Planet_Mars,_from_The_Trouvelot_Astronomical_Drawings%E2%80%9D_2006_48_8v1.jpg) (cc0).
 
 ## pushing changes
 

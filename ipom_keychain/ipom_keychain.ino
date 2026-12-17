@@ -8,7 +8,7 @@
 
   Screens
     1  IPOM wordmark over a pixel network, with motion streaks
-    2  QR code -> https://ryanrana.com, drawn as pixel dots on a moon (art in qr_art.h)
+    2  QR code -> https://ryanrana.com, built into a pixel Mars (art in qr_art.h)
 
   Controls
     KEY  (GPIO14) : switch screen   |  wakes it up when the screen is off
@@ -61,7 +61,6 @@ const uint16_t C_BG    = rgb(0, 0, 0);
 const uint16_t C_WHITE = rgb(236, 236, 236);
 const uint16_t C_GRAY  = rgb(110, 110, 110);
 const uint16_t C_DIM   = rgb(45, 45, 45);
-const uint16_t C_LINK  = rgb(112, 112, 112);
 const uint16_t C_NODE  = rgb(175, 175, 175);
 const uint16_t C_ACCENT = rgb(ACCENT_RGB);
 
@@ -155,59 +154,61 @@ void pixelBar(int x, int y, int n, uint16_t c) {   // a row of n pixel blocks
 }
 
 // ---------------- Pixel network ----------------
-const int NET_N = 30, NET_TOP = 24, NET_BOT = 182, NET_LINK = 44;   // LINK = how close two nodes connect
+const int NET_N = 24, NET_TOP = 26, NET_BOT = 182, NET_LINK = 46;   // LINK = how close two nodes connect
+const float PULSE_SPEED = 2.5f;                                     // pixels per frame
 Node nodes[NET_N];
+
+float drift() { return (random(2) ? 1 : -1) * random(15, 50) / 100.0f; }   // slow, under a pixel a frame
 
 void initNet() {
   for (auto &n : nodes) {
-    n.x = random(0, SCREEN_W);
+    n.x = random(0, SCREEN_W - 4);
     n.y = random(NET_TOP, NET_BOT);
-    n.vx = -random(2, 9) / 10.0f;   // drifts left, like the streaks
-    n.vy = random(-4, 5) / 10.0f;
+    n.vx = drift();
+    n.vy = drift();
   }
 }
 
-bool linked(int i, int j) {
+float gap(int i, int j) {
   float dx = nodes[i].x - nodes[j].x, dy = nodes[i].y - nodes[j].y;
-  return dx * dx + dy * dy < NET_LINK * NET_LINK;
+  return sqrtf(dx * dx + dy * dy);
 }
 
-int snap(float v) { return (int)v / 3 * 3; }   // keeps everything on a pixel grid
-
 void drawNet() {
-  for (auto &n : nodes) {
+  for (auto &n : nodes) {   // bounce off the edges, so nothing ever jumps
     n.x += n.vx;
     n.y += n.vy;
-    if (n.x < -DOT) n.x += SCREEN_W + DOT;
+    if ((n.x < 0 && n.vx < 0) || (n.x > SCREEN_W - 4 && n.vx > 0)) n.vx = -n.vx;
     if ((n.y < NET_TOP && n.vy < 0) || (n.y > NET_BOT && n.vy > 0)) n.vy = -n.vy;
   }
 
+  // links fade in and out with distance instead of popping
   for (int i = 0; i < NET_N; i++)
     for (int j = i + 1; j < NET_N; j++) {
-      if (!linked(i, j)) continue;
-      float dx = nodes[j].x - nodes[i].x, dy = nodes[j].y - nodes[i].y;
-      int steps = max(fabsf(dx), fabsf(dy)) / 4;
-      for (int k = 1; k < steps; k++)
-        gfx->fillRect(snap(nodes[i].x + dx * k / steps), snap(nodes[i].y + dy * k / steps), 2, 2, C_LINK);
+      float d = gap(i, j);
+      if (d >= NET_LINK) continue;
+      int v = 105 * min(1.0f, (NET_LINK - d) / 18);
+      if (v > 12)
+        gfx->drawLine((int)nodes[i].x + 1, (int)nodes[i].y + 1, (int)nodes[j].x + 1, (int)nodes[j].y + 1, rgb(v, v, v));
     }
-  for (auto &n : nodes) gfx->fillRect(snap(n.x), snap(n.y), DOT, DOT, C_NODE);
+  for (auto &n : nodes) gfx->fillRect((int)n.x, (int)n.y, 4, 4, C_NODE);
 
-  // red signals hopping from node to node
-  static Pulse pulses[3] = {{0, 0, 1.0f}, {0, 0, 0.66f}, {0, 0, 0.33f}};
+  // red signals hopping from node to node at a steady speed
+  static Pulse pulses[2] = {{0, 0, 1.0f}, {0, 0, 0.5f}};
   for (auto &p : pulses) {
-    p.t += 0.08f;
-    if (p.t >= 1 || !linked(p.from, p.to)) {
+    p.t += PULSE_SPEED / max(1.0f, gap(p.from, p.to));
+    if (p.t >= 1 || gap(p.from, p.to) >= NET_LINK) {
       p.from = (p.t >= 1 && p.to != p.from) ? p.to : random(NET_N);
       p.to = p.from;
       int first = random(NET_N);
       for (int k = 0; k < NET_N; k++) {
         int j = (first + k) % NET_N;
-        if (j != p.from && linked(p.from, j)) { p.to = j; break; }
+        if (j != p.from && gap(p.from, j) < NET_LINK) { p.to = j; break; }
       }
       p.t = 0;
     }
     const Node &a = nodes[p.from], &b = nodes[p.to];
-    gfx->fillRect(snap(a.x + (b.x - a.x) * p.t), snap(a.y + (b.y - a.y) * p.t), DOT, DOT, C_ACCENT);
+    gfx->fillRect((int)(a.x + (b.x - a.x) * p.t), (int)(a.y + (b.y - a.y) * p.t), 4, 4, C_ACCENT);
   }
 }
 
@@ -286,22 +287,17 @@ void drawIpomScreen(uint32_t now) {
 }
 
 // ---------------- Typewriter ----------------
-// Types the address, holds, deletes, repeats. The bar cursor blinks while it waits.
-const uint32_t TYPE_MS = 100, ERASE_MS = 60, HOLD_MS = 2500, PAUSE_MS = 700;
+// Types the address once and leaves it there. The cursor blinks briefly, then goes.
+const uint32_t TYPE_MS = 100, SETTLE_MS = 2000;
 uint32_t typeStart = 0;
 
 int typedChars(uint32_t now, bool &cursorOn) {
   const int len = strlen(QR_LABEL);
-  const uint32_t typing = len * TYPE_MS, erasing = len * ERASE_MS;
-  uint32_t t = (now - typeStart) % (typing + HOLD_MS + erasing + PAUSE_MS);
-  cursorOn = true;
-  if (t < typing) return t / TYPE_MS;
-  t -= typing;
-  if (t < HOLD_MS) { cursorOn = (t / 500) % 2 == 0; return len; }
-  t -= HOLD_MS;
-  if (t < erasing) return len - 1 - t / ERASE_MS;
-  cursorOn = ((t - erasing) / 500) % 2 == 0;
-  return 0;
+  uint32_t t = now - typeStart;
+  if (t < len * TYPE_MS) { cursorOn = true; return t / TYPE_MS; }
+  t -= len * TYPE_MS;
+  cursorOn = t < SETTLE_MS && (t / 500) % 2 == 0;
+  return len;
 }
 
 void drawQrScreen(int chars, bool cursorOn) {
