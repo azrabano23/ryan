@@ -22,7 +22,7 @@ MOD = 3                                  # art pixels per QR module
 CX, CY, R = 42.5, 75, 51                 # the planet
 QR_X, QR_Y = 11, 43                      # top left corner of the code
 SHADOW_AT = 49                           # night starts this far from the planet's centre, lower left
-CALM = 9                                 # margin round the code where the ground stays light, for the scanner
+CALM = 6                                 # margin round the code where the ground stays light, for the scanner
 FRAMES = 120                             # pictures in one full turn of the planet
 TEXT_ROWS = range(138, 152)              # behind the typed address: no stars
 
@@ -32,8 +32,10 @@ STAR = [(120, 104, 190), (168, 160, 224), (236, 244, 255)]
 MARS = [(28, 8, 14), (64, 16, 16), (108, 32, 22), (154, 52, 30),
         (204, 84, 42), (236, 120, 62), (250, 160, 96), (255, 200, 146)]
 ICE = [(214, 176, 168), (244, 226, 214), (255, 250, 240)]
-INK = (1, 2)                             # QR modules: these MARS maroons, darker where the ground is darker
-INK_CORNER = 3                           # MARS shade for a module's lone outer corner
+INK = 1                                  # QR dots and corner squares: this MARS maroon
+DOT = 'plus'                             # data module shape in its 3x3 cell: 'plus' (round dot) or 'square2'
+GROUND = (0.9, 0.9, 0.0)                 # ground under the code: lowest level, middle level, texture kept.
+                                         # Any texture there cost scans on some frames, so it is flat.
 BAYER = np.array(((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5)))
 
 # Sprites: one character per art pixel, '.' is clear. They stand on the bottom edge.
@@ -132,6 +134,13 @@ def sky():
             idx[sy, sx] = len(SKY) + c
     return idx, twinkles
 
+def despeckle(a):
+    """Replace lone pixels whose four neighbours all agree on another colour: no stray crumbs."""
+    up, down = np.roll(a, 1, 0), np.roll(a, -1, 0)
+    left, right = np.roll(a, 1, 1), np.roll(a, -1, 1)
+    lone = (up == down) & (up == left) & (up == right) & (a != up)
+    return np.where(lone, up, a)
+
 def planet(qr):
     """Every frame of one turn, as indices into [clear] + MARS + ICE, for rows y0 .. y0 + rows - 1."""
     n = len(qr)
@@ -158,9 +167,17 @@ def planet(qr):
     mr, mc = (y - QR_Y) // MOD, (x - QR_X) // MOD
     module = on(mr, mc)
     jr, ic = (y - QR_Y) % MOD, (x - QR_X) % MOD
-    dr = np.where(jr == 0, -1, np.where(jr == MOD - 1, 1, 0))
-    dc = np.where(ic == 0, -1, np.where(ic == MOD - 1, 1, 0))
-    corner = module & (dr != 0) & (dc != 0) & ~(on(mr + dr, mc) | on(mr, mc + dc) | on(mr + dr, mc + dc))
+    shape = (jr == 1) | (ic == 1) if DOT == 'plus' else (jr < 2) & (ic < 2)
+    # the three corner squares stay solid and square, so phones can find the code
+    ink = np.zeros_like(module)
+    for fx0, fy0 in ((QR_X, QR_Y), (QR_X + (n - 7) * MOD, QR_Y), (QR_X, QR_Y + (n - 7) * MOD)):
+        ex, ey = x - fx0 - 10, y - fy0 - 10                            # from the square's centre
+        ax, ay = np.abs(ex), np.abs(ey)
+        d = np.maximum(ax, ay)
+        inside = (d <= 10) & True
+        ink |= inside & ((d >= 8) | (d <= 4))
+        module &= ~(d <= 10)
+    ink |= module & shape
 
     rng = random.Random(21)
     craters = [(rng.uniform(0, 2 * math.pi), rng.uniform(-1.1, 1.1), rng.choice((1.5, 2, 2, 2.5, 3, 4, 5.5)))
@@ -184,11 +201,12 @@ def planet(qr):
             side = ((x + 0.5 - pcx) * 0.7 - (y + 0.5 - pcy) * 0.7) / cr     # +1 faces the light
             level = level - np.where(d < cr - 0.5, 0.12 + 0.10 * side, np.where(d < cr + 0.6, 0.20 * side, 0))
         level = level - night
-        level = level + (0.90 + 0.12 * (level - 0.76) - level) * calm      # flat light ground near the code
+        lo, mid, keep = GROUND
+        level = level + (np.maximum(lo, mid + keep * (level - 0.76)) - level) * calm   # light ground near the code
         ice = lat > 1.06 + 0.18 * (cap(tu * 24, tv * 24) - 0.5)
         idx = np.where(ice, 1 + len(MARS) + dither(len(ICE), level + 0.05, x, y), 1 + dither(len(MARS), level, x, y, 3.0))
-        ink = 1 + np.array(INK)[dither(len(INK), (level - 0.45) * 2.2, x, y, 1.4)]
-        idx = np.where(module, np.where(corner, 1 + INK_CORNER, ink), idx)
+        idx = despeckle(idx)
+        idx = np.where(ink, 1 + INK, idx)
         idx = np.where(rim, len(MARS), idx)                             # sunlit edge
         frames.append(np.where(disc, idx, 0).astype(np.uint8))
     return y0, frames
