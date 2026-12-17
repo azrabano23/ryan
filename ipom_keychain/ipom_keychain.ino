@@ -12,10 +12,13 @@
     2  QR code -> https://ryanrana.com, built into turning pixel-art Mars (art in qr_art.h);
        a rocket lands, an astronaut walks round the planet, a moon orbits, stars twinkle
 
+    3  github.com/RyanRana: current streak and the contribution graph (snapshot in github_data.h)
+    4  LIFTOFF: one-tap rocket game, best score kept through sleep
+
   Controls
-    KEY  (GPIO14) : switch screen   |  wakes it up when the screen is off
+    KEY  (GPIO14) : next screen     |  wakes it up when the screen is off
     BOOT (GPIO0)  : brightness      |  hold 1 s = screen off now
-    Tap screen    : switch screen
+    Tap screen    : next screen; in the game, turn the rocket
 
   The screen turns itself off after AUTO_SLEEP_MS to save battery.
 */
@@ -23,7 +26,9 @@
 #include <Arduino_GFX_Library.h>
 #include <driver/gpio.h>
 #include <driver/rtc_io.h>
-#include "qr_art.h"   // the QR screen's pictures and sprites, made by make_art.py
+#include <Preferences.h>
+#include "qr_art.h"        // the space pictures and sprites, made by make_art.py
+#include "github_data.h"   // contribution graph snapshot, made by make_github.py
 
 // ---------------- Settings ----------------
 #define FLIP             0   // 1 = turn the picture 180 degrees (if it reads upside down)
@@ -45,6 +50,10 @@ const uint8_t  BRIGHTNESS[]  = {50, 130, 255};  // lower = longer battery
 
 // ---------------- Types ----------------
 // Kept above every function: Arduino adds prototypes that need them.
+struct Rock { float x, y, r; uint8_t crater; bool live, passed; };
+struct Bit { float x, y, vx, vy; int life, full; uint8_t kind; };   // exhaust, sparks, debris
+struct Gem { float x, y; bool live; };
+struct Dust { float x, y, k; };
 struct Btn {
   uint8_t pin;
   bool down;
@@ -203,7 +212,11 @@ const float HIDDEN = 0.5f;                  // radians spent round the far side 
 const uint32_t MOON_MS = 16000, SHOOT_MS = 9000;
 uint16_t *fb;
 
+int artOX = 0, artOY = 0;   // screen shake, in art pixels
+
 void artPx(int x, int y, uint16_t c) {
+  x += artOX;
+  y += artOY;
   if (x < 0 || y < 0 || x >= ART_W || y >= ART_H) return;
   uint16_t *p = fb + y * 2 * SCREEN_W + x * 2;
   p[0] = p[1] = p[SCREEN_W] = p[SCREEN_W + 1] = c;
@@ -389,36 +402,318 @@ void drawIpomScreen(uint32_t now) {
   batteryIcon();
 }
 
+// ---------------- GitHub screen ----------------
+// A snapshot of the profile (run make_github.py to refresh). The streak counts up and the graph
+// fills in week by week when the screen opens; today's square blinks.
+const uint8_t DIGITS[10][5] = {   // the board font's 5x7 digits, one byte per column
+  {0x3E, 0x51, 0x49, 0x45, 0x3E}, {0x00, 0x42, 0x7F, 0x40, 0x00}, {0x72, 0x49, 0x49, 0x49, 0x46},
+  {0x21, 0x41, 0x49, 0x4D, 0x33}, {0x18, 0x14, 0x12, 0x7F, 0x10}, {0x27, 0x45, 0x45, 0x45, 0x39},
+  {0x3C, 0x4A, 0x49, 0x49, 0x31}, {0x41, 0x21, 0x11, 0x09, 0x07}, {0x36, 0x49, 0x49, 0x49, 0x36},
+  {0x46, 0x49, 0x49, 0x29, 0x1E}};
+const uint16_t GH_INK[5] = {rgb(40, 26, 66), rgb(14, 68, 41), rgb(0, 109, 50), rgb(38, 166, 65), rgb(57, 211, 83)};
+uint32_t ghStart = 0;
+
+void centeredShadow(int y, uint8_t size, uint16_t c, const char *s) {
+  int x = (SCREEN_W - (int)(strlen(s) * 6 * size - size)) / 2;
+  textAt(x + size, y + size, size, C_HALO, s);
+  textAt(x, y, size, c, s);
+}
+
+// a number in the wordmark's leaning blocks, centred
+void blockNumber(int n, int y, uint16_t c, int grow) {
+  char s[8];
+  snprintf(s, sizeof s, "%d", n);
+  int len = strlen(s), x0 = (SCREEN_W - (len * 6 - 1) * CELL - 6) / 2;
+  for (int k = 0; k < len; k++)
+    for (int col = 0; col < 5; col++)
+      for (int row = 0; row < 7; row++)
+        if (DIGITS[s[k] - '0'][col] >> row & 1)
+          gfx->fillRect(x0 + (k * 6 + col) * CELL + (6 - row) - grow, y + row * CELL - grow, DOT + 2 * grow, DOT + 2 * grow, c);
+}
+
+void withCommas(int n, char *out) {   // 4259 -> "4,259"
+  char d[12];
+  int len = snprintf(d, sizeof d, "%d", n), j = 0;
+  for (int i = 0; i < len; i++) {
+    if (i && (len - i) % 3 == 0) out[j++] = ',';
+    out[j++] = d[i];
+  }
+  out[j] = 0;
+}
+
+void drawGithubScreen(uint32_t now) {
+  fb = gfx->getFramebuffer();
+  drawSky();
+  drawStars(now);
+  int32_t t = max((int32_t)0, (int32_t)(now - ghStart));
+  char buf[40];
+
+  snprintf(buf, sizeof buf, "@%s", GH_USER);
+  centeredShadow(30, 2, C_LILAC, buf);
+
+  int shown = min(GH_STREAK, (int)(t / 90));
+  blockNumber(shown, 62, C_HALO, 2);
+  blockNumber(shown, 62, C_WHITE, 0);
+  centeredShadow(116, 2, C_WHITE, "DAY STREAK");
+  pixelBar((SCREEN_W - 8 * CELL + 1) / 2, 140, 8, C_ACCENT);
+
+  // the graph: one column a week, Sunday on top, this week on the right
+  const int P = 6, gx = (SCREEN_W - GH_WEEKS * P + 1) / 2, gy = 162;
+  gfx->fillRect(gx - 4, gy - 4, GH_WEEKS * P + 7, 7 * P + 7, C_HALO);
+  for (int w = 0; w < GH_WEEKS && t >= w * 28; w++)
+    for (int d = 0; d < 7; d++) {
+      uint8_t lv = GH_GRID[w][d];
+      if (lv > 4) continue;
+      bool today = w == GH_WEEKS - 1 && (d == 6 || GH_GRID[w][d + 1] > 4);
+      gfx->fillRect(gx + w * P, gy + d * P, P - 1, P - 1, today && (now / 450) % 2 ? C_WHITE : GH_INK[lv]);
+    }
+
+  withCommas(GH_TOTAL, buf);
+  centeredShadow(220, 3, C_WHITE, buf);
+  centeredShadow(250, 1, C_LILAC, "CONTRIBUTIONS THIS YEAR");
+  snprintf(buf, sizeof buf, "LONGEST STREAK: %d DAYS", GH_LONGEST);
+  centeredShadow(266, 1, C_LILAC, buf);
+  snprintf(buf, sizeof buf, "UPDATED %s", GH_ASOF);
+  centeredShadow(300, 1, C_GRAY, buf);
+  batteryIcon();
+}
+
+// ---------------- LIFTOFF (the game) ----------------
+// The rocket climbs by itself and zigzags across the screen; every tap turns it.
+// Dodge the rocks, grab the stars. It speeds up as the score climbs. All in art pixels.
+const int ROCKS = 8, BITS = 70, GEMS = 3, DUSTS = 30;
+const float SHIP_Y = 128, SHIP_R = 2.2f;
+const uint32_t RETRY_MS = 900;
+enum { G_READY, G_PLAY, G_DEAD };
+const uint16_t ROCK_INK[4] = {rgb(44, 26, 40), rgb(96, 64, 78), rgb(150, 112, 116), rgb(204, 170, 160)};
+const uint16_t FIRE_INK[5] = {rgb(90, 40, 80), rgb(200, 50, 40), rgb(245, 130, 40), rgb(255, 214, 90), rgb(255, 250, 240)};
+const uint16_t SPARK_INK[3] = {rgb(110, 120, 210), rgb(150, 196, 244), rgb(236, 248, 255)};
+
+Rock rocks[ROCKS];
+Bit bits[BITS];
+Gem gems[GEMS];
+Dust dust[DUSTS];
+int gState = G_READY, gScore = 0, gBest = 0, gShake = 0;
+bool gNewBest = false;
+float shipX, shipDir, shipAng, gSpeed, gToNext;
+uint32_t gLast = 0, gDeadAt = 0;
+Preferences prefs;
+
+float frand(float a, float b) { return a + (b - a) * (esp_random() % 10001) / 10000.0f; }
+
+void addBit(float x, float y, float vx, float vy, int life, uint8_t kind) {
+  for (auto &b : bits)
+    if (b.life <= 0) { b = {x, y, vx, vy, life, life, kind}; return; }
+}
+
+void gameReset(uint32_t now) {
+  gState = G_READY;
+  gScore = gShake = 0;
+  gNewBest = false;
+  shipX = ART_W / 2.0f; shipDir = 1; shipAng = 0;
+  gSpeed = 1.15f; gToNext = 8;
+  gLast = now;
+  for (auto &k : rocks) k.live = false;
+  for (auto &g : gems) g.live = false;
+  for (auto &b : bits) b.life = 0;
+  for (auto &d : dust) d = {frand(0, ART_W), frand(0, ART_H), frand(0.2f, 1)};
+}
+
+void gameTap(uint32_t now) {
+  if (gState == G_PLAY) shipDir = -shipDir;
+  else if (gState == G_READY) gState = G_PLAY;
+  else if (now - gDeadAt > RETRY_MS) { gameReset(now); gState = G_PLAY; }
+}
+
+void spawnRock() {
+  float r = frand(3, 7.5f), x = frand(r, ART_W - r);
+  for (auto &k : rocks)
+    if (!k.live) { k = {x, -r - 2, r, (uint8_t)(esp_random() & 3), true, false}; break; }
+  if (esp_random() % 3) return;   // now and then a star, away from that rock
+  float gx = x < ART_W / 2 ? frand(x + r + 8, ART_W - 6) : frand(6, x - r - 8);
+  for (auto &g : gems)
+    if (!g.live) { g = {gx, -r - 2, true}; break; }
+}
+
+void crash(uint32_t now, float cx, float cy) {
+  gState = G_DEAD;
+  gDeadAt = now;
+  gShake = 12;
+  for (int i = 0; i < 46; i++) {
+    float a = frand(0, 2 * PI), v = frand(0.4f, 2.4f);
+    addBit(cx, cy, cosf(a) * v, sinf(a) * v, (int)frand(18, 42), 0);
+  }
+  if (gScore > gBest) {
+    gBest = gScore;
+    gNewBest = true;
+    prefs.putUShort("best", gBest);
+  }
+}
+
+void gameStep(uint32_t now) {
+  float dt = min(3.0f, (now - gLast) / 33.0f);
+  gLast = now;
+  bool play = gState == G_PLAY;
+  float scroll = play ? gSpeed * dt : 0;
+
+  for (auto &d : dust) {   // star field, nearer specks faster
+    d.y += (play ? scroll : 0.15f * dt) * d.k * 1.6f;
+    if (d.y > ART_H) d = {frand(0, ART_W), -1, frand(0.2f, 1)};
+  }
+
+  float cx = shipX + sinf(shipAng) * 5, cy = SHIP_Y - cosf(shipAng) * 5;   // middle of the rocket
+  if (play) {
+    gSpeed = min(2.5f, 1.15f + gScore * 0.03f);
+    shipX += shipDir * gSpeed * 0.85f * dt;
+    if (shipX < 4) { shipX = 4; shipDir = 1; }
+    if (shipX > ART_W - 4) { shipX = ART_W - 4; shipDir = -1; }
+    gToNext -= scroll;
+    if (gToNext <= 0) { spawnRock(); gToNext = max(15.0f, 32 - gScore * 0.5f) + frand(0, 8); }
+  }
+  float lean = gState == G_READY ? 0 : shipDir * 0.5f;
+  shipAng += (lean - shipAng) * min(1.0f, 0.3f * dt);
+
+  for (auto &k : rocks) {
+    if (!k.live) continue;
+    k.y += scroll;
+    if (play) {
+      float dx = k.x - cx, dy = k.y - cy, reach = k.r + SHIP_R - 0.6f;
+      if (dx * dx + dy * dy < reach * reach) { crash(now, cx, cy); play = false; }
+    }
+    if (!k.passed && k.y - k.r > SHIP_Y + 4) { k.passed = true; if (play) gScore++; }
+    if (k.y - k.r > ART_H) k.live = false;
+  }
+  for (auto &g : gems) {
+    if (!g.live) continue;
+    g.y += scroll;
+    float dx = g.x - cx, dy = g.y - cy;
+    if (play && dx * dx + dy * dy < 30) {
+      g.live = false;
+      gScore += 3;
+      for (int i = 0; i < 14; i++) {
+        float a = frand(0, 2 * PI), v = frand(0.3f, 1.3f);
+        addBit(g.x, g.y, cosf(a) * v, sinf(a) * v, (int)frand(10, 20), 1);
+      }
+    }
+    if (g.y > ART_H + 4) g.live = false;
+  }
+
+  if (gState != G_DEAD)   // exhaust out of the nozzle
+    for (int i = 0; i < 2; i++) {
+      float s = sinf(shipAng), c = cosf(shipAng);
+      addBit(shipX - s * 4 + frand(-0.8f, 0.8f), SHIP_Y + c * 4, -s * 0.7f + frand(-0.25f, 0.25f),
+             c * 0.7f + scroll / max(dt, 0.01f) + frand(0, 0.4f), (int)frand(8, 15), 0);
+    }
+  for (auto &b : bits) {
+    if (b.life <= 0) continue;
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    b.vx *= 0.97f;
+    b.vy *= 0.97f;
+    b.life -= max(1, (int)lroundf(dt));
+  }
+  if (gShake > 0) gShake--;
+}
+
+void drawRock(const Rock &k) {
+  int R = (int)ceilf(k.r);
+  float ox = k.r * (k.crater & 1 ? 0.3f : -0.35f), oy = k.r * (k.crater & 2 ? 0.25f : -0.2f), cr = k.r * 0.34f;
+  for (int dy = -R; dy <= R; dy++)
+    for (int dx = -R; dx <= R; dx++) {
+      float d2 = dx * dx + dy * dy;
+      if (d2 > k.r * k.r) continue;
+      float lit = (-dx * 0.6f - dy * 0.75f) / k.r;   // light from the top left
+      int lv = lit > 0.45f ? 3 : lit > 0 ? 2 : lit > -0.5f ? 1 : 0;
+      if (d2 > (k.r - 1) * (k.r - 1)) lv = min(lv, 1);   // dark rim
+      float ex = dx - ox, ey = dy - oy;
+      if (ex * ex + ey * ey < cr * cr) lv = max(0, lv - 1);   // a crater
+      artPx((int)lroundf(k.x) + dx, (int)lroundf(k.y) + dy, ROCK_INK[lv]);
+    }
+}
+
+void drawGameScreen(uint32_t now) {
+  gameStep(now);
+  fb = gfx->getFramebuffer();
+  artOX = gShake ? (int)frand(-2, 2.99f) : 0;
+  artOY = gShake ? (int)frand(-2, 2.99f) : 0;
+
+  drawSky();
+  for (auto &d : dust) artPx((int)d.x, (int)d.y, d.k > 0.7f ? SPARK_INK[2] : d.k > 0.45f ? rgb(168, 160, 224) : rgb(120, 104, 190));
+  for (auto &g : gems) if (g.live) sparkle((int)g.x, (int)g.y, 2 + (now / 150) % 2);
+  for (auto &k : rocks) if (k.live) drawRock(k);
+  for (auto &b : bits) {
+    if (b.life <= 0) continue;
+    int lv = 4 * b.life / b.full;   // fades as it cools
+    artPx((int)lroundf(b.x), (int)lroundf(b.y), b.kind ? SPARK_INK[min(2, lv)] : FIRE_INK[lv]);
+  }
+  if (gState != G_DEAD) {
+    drawSprite((now / 70) & 1 ? SPR_FIRE1 : SPR_FIRE2, SPR_FIRE1_W, SPR_FIRE1_H, SPR_FIRE1_H, shipX, SHIP_Y, shipAng);
+    drawSprite(SPR_ROCKET, SPR_ROCKET_W, SPR_ROCKET_H, 0, shipX, SHIP_Y, shipAng);
+  }
+  artOX = artOY = 0;
+
+  char buf[24];
+  bool blink = (now / 450) % 2;
+  if (gState == G_READY) {
+    centeredShadow(58, 3, C_WHITE, "LIFTOFF");
+    pixelBar((SCREEN_W - 8 * CELL + 1) / 2, 88, 8, C_ACCENT);
+    if (blink) centeredShadow(104, 2, C_WHITE, "TAP TO LAUNCH");
+    centeredShadow(130, 1, C_LILAC, "TAP TO TURN THE ROCKET");
+    centeredShadow(142, 1, C_LILAC, "DODGE ROCKS. GRAB STARS.");
+    snprintf(buf, sizeof buf, "BEST %d", gBest);
+    centeredShadow(164, 1, C_GRAY, buf);
+  } else {
+    snprintf(buf, sizeof buf, "%d", gScore);
+    if (gState == G_PLAY || now - gDeadAt < 600) centeredShadow(20, 3, C_WHITE, buf);
+  }
+  if (gState == G_DEAD && now - gDeadAt >= 600) {
+    centeredShadow(92, 3, C_WHITE, "GAME OVER");
+    snprintf(buf, sizeof buf, "SCORE %d", gScore);
+    centeredShadow(130, 2, C_WHITE, buf);
+    if (gNewBest) { if (blink) centeredShadow(154, 2, C_ACCENT, "NEW BEST!"); }
+    else { snprintf(buf, sizeof buf, "BEST %d", gBest); centeredShadow(154, 2, C_LILAC, buf); }
+    if (now - gDeadAt > RETRY_MS && blink) centeredShadow(186, 1, C_LILAC, "TAP TO RETRY");
+  }
+  batteryIcon();
+}
+
 // ---------------- Switching screens ----------------
 // The camera pans up into space behind a rocket lifting off (or back down). Needs a spare frame in PSRAM.
 const uint32_t PAN_MS = 700;
 uint32_t panStart = 0;
 uint16_t *panBuf = nullptr;
-uint8_t screen = 0;
+const uint8_t SCREENS = 4;
+uint8_t screen = 0, prevScreen = 0;
 
 void drawScreen(uint8_t s, uint32_t now) {
   if (s == 0) drawIpomScreen(now);
-  else drawQrScreen(now);
+  else if (s == 1) drawQrScreen(now);
+  else if (s == 2) drawGithubScreen(now);
+  else drawGameScreen(now);
 }
 
 void drawPan(uint32_t now, float p) {
   const int W = SCREEN_W, H = SCREEN_H, BYTES = sizeof(uint16_t);
   float e = p * p * (3 - 2 * p);
   int off = (int)(H * e), keep = H - off;
-  bool up = screen == 1;
+  bool up = screen != 0;                   // onwards climbs into space, back to the start comes down
+  bool launch = prevScreen == 0 && screen == 1;
   fb = gfx->getFramebuffer();
-  padEmpty = up;                           // going up, the IPOM screen's rocket is the one launching
-  drawScreen(screen ^ 1, now);             // the one leaving
+  padEmpty = launch;                       // the IPOM screen's rocket is the one taking off
+  drawScreen(prevScreen, now);             // the one leaving
   memcpy(panBuf, fb, W * H * BYTES);
   drawScreen(screen, now);                 // the one arriving
   padEmpty = false;
   if (up) {   // leaving slides down, arriving comes in from the top
     memmove(fb, fb + keep * W, off * W * BYTES);
     memcpy(fb + off * W, panBuf, keep * W * BYTES);
+  }
+  if (launch) {
     float y = ART_H + 14 - (ART_H + 30) * p * p;   // the rocket climbs past the camera
     drawSprite((now / 80) & 1 ? SPR_FIRE1 : SPR_FIRE2, SPR_FIRE1_W, SPR_FIRE1_H, SPR_FIRE1_H, ART_W / 2.0f, y, 0);
     drawSprite(SPR_ROCKET, SPR_ROCKET_W, SPR_ROCKET_H, 0, ART_W / 2.0f, y, 0);
-  } else {    // leaving slides up, arriving comes in from below
+  }
+  if (!up) {  // leaving slides up, arriving comes in from below
     memmove(fb + keep * W, fb, off * W * BYTES);
     memcpy(fb, panBuf + off * W, keep * W * BYTES);
   }
@@ -462,10 +757,11 @@ int pollBtn(Btn &b, uint32_t now) {
 // A burst of pulses is one touch. Only quick taps count, so leaning on it does nothing.
 #if USE_TOUCH
 volatile uint32_t touchFirst = 0, touchLast = 0;
+volatile bool touchDown = false;   // set the moment a touch starts: the game can't wait for the lift
 
 void IRAM_ATTR onTouch() {
   uint32_t t = millis();
-  if (!touchFirst) touchFirst = t | 1;
+  if (!touchFirst) { touchFirst = t | 1; touchDown = true; }
   touchLast = t;
 }
 
@@ -543,6 +839,9 @@ void setup() {
     while (true) delay(1000);
   }
 
+  prefs.begin("ipom", false);
+  gBest = prefs.getUShort("best", 0);
+
   analogReadResolution(12);
   readBattery();
   randomSeed(esp_random());
@@ -562,9 +861,15 @@ void setup() {
 }
 
 void nextScreen() {
-  screen = (screen + 1) % 2;
+  prevScreen = screen;
+  screen = (screen + 1) % SCREENS;
   panStart = millis();
   typeStart = panStart + (panBuf ? PAN_MS : 0);   // start the typing and the landing over, after the pan
+  ghStart = typeStart;
+  if (screen == 3) gameReset(panStart);
+#if USE_TOUCH
+  touchDown = false;
+#endif
 }
 
 void loop() {
@@ -582,7 +887,14 @@ void loop() {
   if (b == 1) nextScreen();
 #if USE_TOUCH
   // the chip can pulse once while starting up, so ignore the first half second
-  if (pollTap() && now - startedAt > 500) {
+  if (screen == 3) {   // in the game a touch steers, the moment it lands
+    if (touchDown) {
+      touchDown = false;
+      lastInput = now;
+      if (now - startedAt > 500) gameTap(now);
+    }
+    pollTap();
+  } else if (pollTap() && now - startedAt > 500) {
     lastInput = now;
     nextScreen();
   }

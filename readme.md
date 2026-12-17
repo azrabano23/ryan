@@ -6,10 +6,12 @@ for ryan. we'll always be bullish on you.
 
 | button | tap | hold 1s |
 |---|---|---|
-| key | switch screen / wake up | – |
+| key | next screen / wake up | – |
 | boot | brightness | turn off |
 
-tapping the screen also switches screens.
+tapping the screen also goes to the next screen.
+
+screens: ipom → qr code → github streak → liftoff (the game: tap to turn the rocket, dodge rocks, grab stars. press key to leave).
 
 it turns itself off after 45s. press key to wake it.
 
@@ -57,6 +59,16 @@ python3 make_art.py "https://ryanrana.com"
 ```
 
 colours and sizes are at the top of the script. scan a new one with a phone before flashing. a bare domain is encoded in capitals (`HTTPS://RYANRANA.COM`) so the code is smaller and leaves more art showing. it points straight at the site (no redirect service, nothing to sign up for).
+
+## github screen
+
+a snapshot of github.com/RyanRana. to refresh it (needs the github cli, signed in):
+
+```
+python3 make_github.py RyanRana
+```
+
+then upload again.
 
 ## pushing changes
 

@@ -29,9 +29,10 @@
     <button id="bBoot">BOOT: brightness</button>
     <button id="bOff">Hold BOOT: screen off</button>
   </div>
-  <p>2× size, USB-C end down. Clicking the screen is a tap. Press KEY to wake.</p>
+  <p>2× size, USB-C end down. Clicking the screen (or Space) is a tap. Press KEY to wake.</p>
 </div>
 <script src="art/qr_art.js"></script>
+<script src="art/github_data.js"></script>
 <script>
 // Mirrors ipom_keychain.ino. Change one, change the other.
 const cv = document.getElementById('lcd'), g = cv.getContext('2d');
@@ -41,7 +42,7 @@ const skyImg = new Image(); skyImg.src = ART.sky;          // the board draws th
 const planetImg = new Image(); planetImg.src = ART.planet;
 
 // 5x7 glyphs copied from Arduino_GFX (the board's built-in font), one byte per column
-const FONT = {".":[0,0,96,96,0], "A":[124,18,17,18,124], "C":[62,65,65,65,34], "F":[127,9,9,9,1], "I":[0,65,127,65,0], "M":[127,2,28,2,127], "N":[127,4,8,16,127], "O":[62,65,65,65,62], "P":[127,9,9,9,6], "R":[127,9,25,41,70], "S":[38,73,73,73,50], "T":[3,1,127,1,3], "U":[63,64,64,64,63], "a":[32,84,84,120,64], "c":[56,68,68,68,40], "m":[124,4,120,4,120], "n":[124,8,4,4,120], "o":[56,68,68,68,56], "r":[124,8,4,4,8], "y":[76,144,144,144,124]};
+const FONT = {" ":[0,0,0,0,0],"!":[0,0,95,0,0],"\"":[0,7,0,7,0],"#":[20,127,20,127,20],"$":[36,42,127,42,18],"%":[35,19,8,100,98],"&":[54,73,86,32,80],"'":[0,8,7,3,0],"(":[0,28,34,65,0],")":[0,65,34,28,0],"*":[42,28,127,28,42],"+":[8,8,62,8,8],",":[0,128,112,48,0],"-":[8,8,8,8,8],".":[0,0,96,96,0],"/":[32,16,8,4,2],"0":[62,81,73,69,62],"1":[0,66,127,64,0],"2":[114,73,73,73,70],"3":[33,65,73,77,51],"4":[24,20,18,127,16],"5":[39,69,69,69,57],"6":[60,74,73,73,49],"7":[65,33,17,9,7],"8":[54,73,73,73,54],"9":[70,73,73,41,30],":":[0,0,20,0,0],";":[0,64,52,0,0],"<":[0,8,20,34,65],"=":[20,20,20,20,20],">":[0,65,34,20,8],"?":[2,1,89,9,6],"@":[62,65,93,89,78],"A":[124,18,17,18,124],"B":[127,73,73,73,54],"C":[62,65,65,65,34],"D":[127,65,65,65,62],"E":[127,73,73,73,65],"F":[127,9,9,9,1],"G":[62,65,65,81,115],"H":[127,8,8,8,127],"I":[0,65,127,65,0],"J":[32,64,65,63,1],"K":[127,8,20,34,65],"L":[127,64,64,64,64],"M":[127,2,28,2,127],"N":[127,4,8,16,127],"O":[62,65,65,65,62],"P":[127,9,9,9,6],"Q":[62,65,81,33,94],"R":[127,9,25,41,70],"S":[38,73,73,73,50],"T":[3,1,127,1,3],"U":[63,64,64,64,63],"V":[31,32,64,32,31],"W":[63,64,56,64,63],"X":[99,20,8,20,99],"Y":[3,4,120,4,3],"Z":[97,89,73,77,67],"[":[0,127,65,65,65],"\\":[2,4,8,16,32],"]":[0,65,65,65,127],"^":[4,2,1,2,4],"_":[64,64,64,64,64],"`":[0,3,7,8,0],"a":[32,84,84,120,64],"b":[127,40,68,68,56],"c":[56,68,68,68,40],"d":[56,68,68,40,127],"e":[56,84,84,84,24],"f":[0,8,126,9,2],"g":[24,164,164,156,120],"h":[127,8,4,4,120],"i":[0,68,125,64,0],"j":[32,64,64,61,0],"k":[127,16,40,68,0],"l":[0,65,127,64,0],"m":[124,4,120,4,120],"n":[124,8,4,4,120],"o":[56,68,68,68,56],"p":[252,24,36,36,24],"q":[24,36,36,24,252],"r":[124,8,4,4,8],"s":[72,84,84,84,36],"t":[4,4,63,68,36],"u":[60,64,64,32,124],"v":[28,32,64,32,28],"w":[60,64,48,64,60],"x":[68,40,16,40,68],"y":[76,144,144,144,124],"z":[68,100,84,76,68],"{":[0,8,54,65,0],"|":[0,0,119,0,0],"}":[0,65,54,8,0],"~":[2,1,2,4,2]};
 
 const fillRect = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
 function textAt(x, y, size, c, s) {
@@ -96,7 +97,8 @@ function typedChars(now) {
 // ---- space scene (QR screen), in art pixels: one art pixel = 2x2 screen pixels
 const TURN_MS = 24000, LAND_ANGLE = -0.21, DESCENT_MS = 2400, HOP_AT = 3200, HOP_MS = 800,
       WALK_SPEED = 0.08, HIDDEN = 0.5, MOON_MS = 16000, SHOOT_MS = 9000;
-const ap = (x, y, c) => { if (x >= 0 && y >= 0 && x < ART.w && y < ART.h) fillRect(x * 2, y * 2, 2, 2, c); };
+let artOX = 0, artOY = 0;   // screen shake
+const ap = (x, y, c) => { x += artOX; y += artOY; if (x >= 0 && y >= 0 && x < ART.w && y < ART.h) fillRect(x * 2, y * 2, 2, 2, c); };
 function sprite(rows, below, cx, fy, ang) {
   const w = rows[0].length, h = rows.length, c = Math.cos(ang), s = Math.sin(ang), rb = h + 2;
   const ax = Math.round(cx - 0.5), ay = Math.round(fy);
@@ -226,6 +228,164 @@ function drawQrScreen(now) {
   textAt(x, y, 2, C.WHITE, word);
   if (cursorOn) fillRect(x + chars * 12 + 1, y - 1, 3, 17, C.ACCENT);
 }
+// ---- GitHub screen: a snapshot from make_github.py
+const DIGITS = [...'0123456789'].map(ch => FONT[ch]);
+const GH_INK = ['#281a42', '#0e4429', '#006d32', '#26a641', '#39d353'];
+let ghStart = 0;
+function centeredShadow(y, size, c, s) {
+  const x = Math.floor((W - (s.length * 6 * size - size)) / 2);
+  textAt(x + size, y + size, size, C.HALO, s); textAt(x, y, size, c, s);
+}
+function blockNumber(n, y, c, grow) {
+  const s = String(n), x0 = Math.floor((W - (s.length * 6 - 1) * CELL - 6) / 2);
+  [...s].forEach((ch, k) => DIGITS[+ch].forEach((col, ci) => {
+    for (let row = 0; row < 7; row++)
+      if (col >> row & 1) fillRect(x0 + (k * 6 + ci) * CELL + (6 - row) - grow, y + row * CELL - grow, DOT + 2 * grow, DOT + 2 * grow, c);
+  }));
+}
+function drawGithubScreen(now) {
+  g.imageSmoothingEnabled = false;
+  g.drawImage(skyImg, 0, 0, W, H);
+  drawStars(now);
+  const t = Math.max(0, now - ghStart);
+  centeredShadow(30, 2, C.LILAC, '@' + GH.user);
+  const shown = Math.min(GH.streak, Math.floor(t / 90));
+  blockNumber(shown, 62, C.HALO, 2); blockNumber(shown, 62, C.WHITE, 0);
+  centeredShadow(116, 2, C.WHITE, 'DAY STREAK');
+  pixelBar(Math.floor((W - 8 * CELL + 1) / 2), 140, 8, C.ACCENT);
+  const P = 6, n = GH.grid.length, gx = Math.floor((W - n * P + 1) / 2), gy = 162;
+  fillRect(gx - 4, gy - 4, n * P + 7, 7 * P + 7, C.HALO);
+  for (let w = 0; w < n && t >= w * 28; w++)
+    for (let d = 0; d < 7; d++) {
+      const lv = GH.grid[w][d];
+      if (lv > 4) continue;
+      const today = w === n - 1 && (d === 6 || GH.grid[w][d + 1] > 4);
+      fillRect(gx + w * P, gy + d * P, P - 1, P - 1, today && Math.floor(now / 450) % 2 ? C.WHITE : GH_INK[lv]);
+    }
+  centeredShadow(220, 3, C.WHITE, GH.total.toLocaleString('en-US'));
+  centeredShadow(250, 1, C.LILAC, 'CONTRIBUTIONS THIS YEAR');
+  centeredShadow(266, 1, C.LILAC, `LONGEST STREAK: ${GH.longest} DAYS`);
+  centeredShadow(300, 1, C.GRAY, 'UPDATED ' + GH.asof);
+  batteryIcon();
+}
+
+// ---- LIFTOFF: tap to turn, dodge the rocks, grab the stars
+const SHIP_Y = 128, SHIP_R = 2.2, RETRY_MS = 900;
+const ROCK_INK = ['#2c1a28', '#60404e', '#967074', '#ccaaa0'];
+const FIRE_INK = ['#5a2850', '#c83228', '#f58228', '#ffd65a', '#fffaf0'];
+const SPARK_INK = ['#6e78d2', '#96c4f4', '#ecf8ff'];
+const frand = (a, b) => a + (b - a) * Math.random();
+let gState = 'ready', gScore = 0, gBest = +(localStorage.getItem('liftoffBest') || 0), gShake = 0, gNewBest = false;
+let shipX, shipDir, shipAng, gSpeed, gToNext, gLast = 0, gDeadAt = 0;
+let rocks = [], bits = [], gems = [], dust = [];
+const addBit = (x, y, vx, vy, life, kind) => { if (bits.length < 70) bits.push({ x, y, vx, vy, life, full: life, kind }); };
+function gameReset(now) {
+  gState = 'ready'; gScore = 0; gShake = 0; gNewBest = false;
+  shipX = ART.w / 2; shipDir = 1; shipAng = 0; gSpeed = 1.15; gToNext = 8; gLast = now;
+  rocks = []; gems = []; bits = [];
+  dust = Array.from({ length: 30 }, () => ({ x: frand(0, ART.w), y: frand(0, ART.h), k: frand(0.2, 1) }));
+}
+function gameTap(now) {
+  if (gState === 'play') shipDir = -shipDir;
+  else if (gState === 'ready') gState = 'play';
+  else if (now - gDeadAt > RETRY_MS) { gameReset(now); gState = 'play'; }
+}
+function spawnRock() {
+  const r = frand(3, 7.5), x = frand(r, ART.w - r);
+  if (rocks.length < 8) rocks.push({ x, y: -r - 2, r, crater: Math.floor(Math.random() * 4), passed: false });
+  if (Math.random() < 2 / 3 || gems.length >= 3) return;
+  gems.push({ x: x < ART.w / 2 ? frand(x + r + 8, ART.w - 6) : frand(6, x - r - 8), y: -r - 2 });
+}
+function crash(now, cx, cy) {
+  gState = 'dead'; gDeadAt = now; gShake = 12;
+  for (let i = 0; i < 46; i++) { const a = frand(0, 2 * Math.PI), v = frand(0.4, 2.4); addBit(cx, cy, Math.cos(a) * v, Math.sin(a) * v, Math.floor(frand(18, 42)), 0); }
+  if (gScore > gBest) { gBest = gScore; gNewBest = true; localStorage.setItem('liftoffBest', gBest); }
+}
+function gameStep(now) {
+  const dt = Math.min(3, (now - gLast) / 33); gLast = now;
+  let play = gState === 'play';
+  const scroll = play ? gSpeed * dt : 0;
+  for (const d of dust) { d.y += (play ? scroll : 0.15 * dt) * d.k * 1.6; if (d.y > ART.h) Object.assign(d, { x: frand(0, ART.w), y: -1, k: frand(0.2, 1) }); }
+  const cx = shipX + Math.sin(shipAng) * 5, cy = SHIP_Y - Math.cos(shipAng) * 5;
+  if (play) {
+    gSpeed = Math.min(2.5, 1.15 + gScore * 0.03);
+    shipX += shipDir * gSpeed * 0.85 * dt;
+    if (shipX < 4) { shipX = 4; shipDir = 1; }
+    if (shipX > ART.w - 4) { shipX = ART.w - 4; shipDir = -1; }
+    gToNext -= scroll;
+    if (gToNext <= 0) { spawnRock(); gToNext = Math.max(15, 32 - gScore * 0.5) + frand(0, 8); }
+  }
+  const lean = gState === 'ready' ? 0 : shipDir * 0.5;
+  shipAng += (lean - shipAng) * Math.min(1, 0.3 * dt);
+  for (const k of rocks) {
+    k.y += scroll;
+    if (play) { const dx = k.x - cx, dy = k.y - cy, reach = k.r + SHIP_R - 0.6; if (dx * dx + dy * dy < reach * reach) { crash(now, cx, cy); play = false; } }
+    if (!k.passed && k.y - k.r > SHIP_Y + 4) { k.passed = true; if (play) gScore++; }
+  }
+  rocks = rocks.filter(k => k.y - k.r <= ART.h);
+  for (const gm of gems) {
+    gm.y += scroll;
+    const dx = gm.x - cx, dy = gm.y - cy;
+    if (play && dx * dx + dy * dy < 30) {
+      gm.dead = true; gScore += 3;
+      for (let i = 0; i < 14; i++) { const a = frand(0, 2 * Math.PI), v = frand(0.3, 1.3); addBit(gm.x, gm.y, Math.cos(a) * v, Math.sin(a) * v, Math.floor(frand(10, 20)), 1); }
+    }
+  }
+  gems = gems.filter(gm => !gm.dead && gm.y <= ART.h + 4);
+  if (gState !== 'dead') for (let i = 0; i < 2; i++) {
+    const s = Math.sin(shipAng), c = Math.cos(shipAng);
+    addBit(shipX - s * 4 + frand(-0.8, 0.8), SHIP_Y + c * 4, -s * 0.7 + frand(-0.25, 0.25), c * 0.7 + scroll / Math.max(dt, 0.01) + frand(0, 0.4), Math.floor(frand(8, 15)), 0);
+  }
+  for (const b of bits) { b.x += b.vx * dt; b.y += b.vy * dt; b.vx *= 0.97; b.vy *= 0.97; b.life -= Math.max(1, Math.round(dt)); }
+  bits = bits.filter(b => b.life > 0);
+  if (gShake > 0) gShake--;
+}
+function drawRock(k) {
+  const R = Math.ceil(k.r), ox = k.r * (k.crater & 1 ? 0.3 : -0.35), oy = k.r * (k.crater & 2 ? 0.25 : -0.2), cr = k.r * 0.34;
+  for (let dy = -R; dy <= R; dy++)
+    for (let dx = -R; dx <= R; dx++) {
+      const d2 = dx * dx + dy * dy;
+      if (d2 > k.r * k.r) continue;
+      const lit = (-dx * 0.6 - dy * 0.75) / k.r;
+      let lv = lit > 0.45 ? 3 : lit > 0 ? 2 : lit > -0.5 ? 1 : 0;
+      if (d2 > (k.r - 1) * (k.r - 1)) lv = Math.min(lv, 1);
+      const ex = dx - ox, ey = dy - oy;
+      if (ex * ex + ey * ey < cr * cr) lv = Math.max(0, lv - 1);
+      ap(Math.round(k.x) + dx, Math.round(k.y) + dy, ROCK_INK[lv]);
+    }
+}
+function drawGameScreen(now) {
+  gameStep(now);
+  artOX = gShake ? Math.trunc(frand(-2, 2.99)) : 0; artOY = gShake ? Math.trunc(frand(-2, 2.99)) : 0;
+  g.imageSmoothingEnabled = false;
+  g.drawImage(skyImg, artOX * 2, artOY * 2, W, H);
+  for (const d of dust) ap(Math.trunc(d.x), Math.trunc(d.y), d.k > 0.7 ? SPARK_INK[2] : d.k > 0.45 ? '#a8a0e0' : '#786abe');
+  for (const gm of gems) sparkle(Math.trunc(gm.x), Math.trunc(gm.y), 2 + Math.floor(now / 150) % 2);
+  for (const k of rocks) drawRock(k);
+  for (const b of bits) { const lv = Math.floor(4 * b.life / b.full); ap(Math.round(b.x), Math.round(b.y), b.kind ? SPARK_INK[Math.min(2, lv)] : FIRE_INK[lv]); }
+  if (gState !== 'dead') {
+    sprite(Math.floor(now / 70) % 2 ? ART.sprites.FIRE1 : ART.sprites.FIRE2, 4, shipX, SHIP_Y, shipAng);
+    sprite(ART.sprites.ROCKET, 0, shipX, SHIP_Y, shipAng);
+  }
+  artOX = artOY = 0;
+  const blink = Math.floor(now / 450) % 2 === 1;
+  if (gState === 'ready') {
+    centeredShadow(58, 3, C.WHITE, 'LIFTOFF');
+    pixelBar(Math.floor((W - 8 * CELL + 1) / 2), 88, 8, C.ACCENT);
+    if (blink) centeredShadow(104, 2, C.WHITE, 'TAP TO LAUNCH');
+    centeredShadow(130, 1, C.LILAC, 'TAP TO TURN THE ROCKET');
+    centeredShadow(142, 1, C.LILAC, 'DODGE ROCKS. GRAB STARS.');
+    centeredShadow(164, 1, C.GRAY, 'BEST ' + gBest);
+  } else if (gState === 'play' || now - gDeadAt < 600) centeredShadow(20, 3, C.WHITE, String(gScore));
+  if (gState === 'dead' && now - gDeadAt >= 600) {
+    centeredShadow(92, 3, C.WHITE, 'GAME OVER');
+    centeredShadow(130, 2, C.WHITE, 'SCORE ' + gScore);
+    if (gNewBest) { if (blink) centeredShadow(154, 2, C.ACCENT, 'NEW BEST!'); }
+    else centeredShadow(154, 2, C.LILAC, 'BEST ' + gBest);
+    if (now - gDeadAt > RETRY_MS && blink) centeredShadow(186, 1, C.LILAC, 'TAP TO RETRY');
+  }
+  batteryIcon();
+}
 function drawOff(t) {
   fillRect(0, 0, W, H, C.BG);
   if (t < 0.5) { const h = Math.max(2, Math.floor(H * (1 - t * 2))); fillRect(0, Math.floor((H - h) / 2), W, h, C.WHITE); }
@@ -233,31 +393,35 @@ function drawOff(t) {
 }
 
 const AUTO_SLEEP_MS = 45000, levels = [0.5, 0.8, 1];
-let screen = 0, mode = 'on', offStart = 0, bi = 2, lastInput = performance.now();
+let screen = 0, prevScreen = 0, mode = 'on', offStart = 0, bi = 2, lastInput = performance.now();
 const input = () => { lastInput = performance.now(); };
 // Switching screens: the camera pans up into space (or back down) behind a rocket lifting off
 const PAN_MS = 700;
 let panStart = -1e9;
-const flip = () => { screen ^= 1; panStart = performance.now(); typeStart = panStart + PAN_MS; };   // the scene starts over
-const drawScreen = (s, now) => s === 0 ? drawIpomScreen(now) : drawQrScreen(now);
+const flip = () => {   // next screen; each one starts over
+  prevScreen = screen; screen = (screen + 1) % 4; panStart = performance.now(); typeStart = ghStart = panStart + PAN_MS;
+  if (screen === 3) gameReset(panStart);
+};
+const drawScreen = (s, now) => [drawIpomScreen, drawQrScreen, drawGithubScreen, drawGameScreen][s](now);
 function drawPan(now, p) {
-  const e = p * p * (3 - 2 * p), up = screen === 1, off = Math.round(H * e);
-  padEmpty = up;   // going up, the IPOM screen's rocket is the one launching
-  for (const [s, y] of [[screen ^ 1, up ? off : -off], [screen, up ? off - H : H - off]]) {
+  const e = p * p * (3 - 2 * p), up = screen !== 0, launch = prevScreen === 0 && screen === 1, off = Math.round(H * e);
+  padEmpty = launch;   // the IPOM screen's rocket is the one taking off
+  for (const [s, y] of [[prevScreen, up ? off : -off], [screen, up ? off - H : H - off]]) {
     g.save(); g.beginPath(); g.rect(0, y, W, H); g.clip(); g.translate(0, y); drawScreen(s, now); g.restore();
   }
   padEmpty = false;
-  if (up) {   // the rocket climbs past the camera
+  if (launch) {   // the rocket climbs past the camera
     const y = ART.h + 14 - (ART.h + 30) * p * p;
     sprite(Math.floor(now / 80) % 2 ? ART.sprites.FIRE1 : ART.sprites.FIRE2, 4, ART.w / 2, y, 0);
     sprite(ART.sprites.ROCKET, 0, ART.w / 2, y, 0);
   }
 }
 const sleep = () => { if (mode === 'on') { mode = 'turning'; offStart = performance.now(); } };
-document.getElementById('bKey').onclick = () => { input(); if (mode === 'off') { mode = 'on'; screen = 0; } else if (mode === 'on') flip(); };   // waking skips the pan
+document.getElementById('bKey').onclick = () => { input(); if (mode === 'off') { mode = 'on'; screen = prevScreen = 0; } else if (mode === 'on') flip(); };   // waking skips the pan
 document.getElementById('bBoot').onclick = () => { input(); bi = (bi + 1) % 3; cv.style.filter = `brightness(${levels[bi]})`; };
 document.getElementById('bOff').onclick = sleep;
-cv.onclick = () => { if (mode === 'on') { input(); flip(); } };
+cv.onpointerdown = () => { if (mode !== 'on') return; input(); screen === 3 ? gameTap(performance.now()) : flip(); };   // the game reacts on touch-down
+document.addEventListener('keydown', e => { if (e.code === 'Space' && mode === 'on') { e.preventDefault(); input(); screen === 3 ? gameTap(performance.now()) : flip(); } });
 cv.style.filter = `brightness(${levels[bi]})`;
 
 function frame(now) {
