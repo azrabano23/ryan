@@ -29,21 +29,13 @@
   </div>
   <p>2× size, USB-C end down. Clicking the screen is a tap. Press KEY to wake.</p>
 </div>
+<script src="art/qr_art.js"></script>
 <script>
 // Mirrors ipom_keychain.ino. Change one, change the other.
 const cv = document.getElementById('lcd'), g = cv.getContext('2d');
 const W = 170, H = 320;
 const C = { BG:'#000', WHITE:'#ececec', GRAY:'#6e6e6e', DIM:'#2d2d2d', ACCENT:'#e61e2d' };
-const QR = [
-  "1111111000100000101111111","1000001000110101001000001","1011101010111010101011101",
-  "1011101011010110001011101","1011101011100100001011101","1000001010111111101000001",
-  "1111111010101010101111111","0000000011101011000000000","1011111000100111001111100",
-  "0011000010000100110100010","0000011001011011000011011","1110100111001010111000001",
-  "0101101101010000011110111","1001000110101100100101010","1011111000000111101111011",
-  "1001110111101101011110001","1010011100101011111110100","0000000010100001100011000",
-  "1111111001111000101010111","1000001011010010100011001","1011101010010001111110111",
-  "1011101010101111111011111","1011101010000111000001101","1000001001001100110111001",
-  "1111111010001010000111111"];
+const qrArt = new Image(); qrArt.src = QR_ART_URI;   // the board draws the same pixels from qr_art.h
 
 // 5x7 glyphs copied from Arduino_GFX (the board's built-in font), one byte per column
 const FONT = {".":[0,0,96,96,0], "A":[124,18,17,18,124], "C":[62,65,65,65,34], "F":[127,9,9,9,1], "I":[0,65,127,65,0], "M":[127,2,28,2,127], "N":[127,4,8,16,127], "O":[62,65,65,65,62], "P":[127,9,9,9,6], "R":[127,9,25,41,70], "S":[38,73,73,73,50], "T":[3,1,127,1,3], "U":[63,64,64,64,63], "a":[32,84,84,120,64], "c":[56,68,68,68,40], "m":[124,4,120,4,120], "n":[124,8,4,4,120], "o":[56,68,68,68,56], "r":[124,8,4,4,8], "y":[76,144,144,144,124]};
@@ -84,11 +76,11 @@ function pixelBar(x, y, n, c) { for (let i = 0; i < n; i++) fillRect(x + i * CEL
 
 const rnd = (a, b) => a + Math.floor(Math.random() * (b - a));
 
-const NET_N = 18, NET_TOP = 28, NET_BOT = 180, NET_LINK = 50;
+const NET_N = 30, NET_TOP = 24, NET_BOT = 182, NET_LINK = 44;
 const nodes = Array.from({ length: NET_N }, () => ({ x: rnd(0, W), y: rnd(NET_TOP, NET_BOT), vx: -rnd(2, 9) / 10, vy: rnd(-4, 5) / 10 }));
 const linked = (i, j) => (nodes[i].x - nodes[j].x) ** 2 + (nodes[i].y - nodes[j].y) ** 2 < NET_LINK * NET_LINK;
 const snap = v => Math.trunc(Math.trunc(v) / 3) * 3;
-let from = 0, to = 0, t = 1;
+const pulses = [1, 0.66, 0.33].map(t => ({ from: 0, to: 0, t }));
 function drawNet() {
   for (const n of nodes) {
     n.x += n.vx; n.y += n.vy;
@@ -99,23 +91,27 @@ function drawNet() {
     for (let j = i + 1; j < NET_N; j++) {
       if (!linked(i, j)) continue;
       const dx = nodes[j].x - nodes[i].x, dy = nodes[j].y - nodes[i].y;
-      const steps = Math.trunc(Math.max(Math.abs(dx), Math.abs(dy)) / 6);
-      for (let k = 1; k < steps; k++) fillRect(snap(nodes[i].x + dx * k / steps), snap(nodes[i].y + dy * k / steps), 2, 2, '#505050');
+      const steps = Math.trunc(Math.max(Math.abs(dx), Math.abs(dy)) / 4);
+      for (let k = 1; k < steps; k++) fillRect(snap(nodes[i].x + dx * k / steps), snap(nodes[i].y + dy * k / steps), 2, 2, '#707070');
     }
-  for (const n of nodes) fillRect(snap(n.x), snap(n.y), DOT, DOT, C.GRAY);
-  t += 0.08;
-  if (t >= 1 || !linked(from, to)) {
-    from = (t >= 1 && to !== from) ? to : rnd(0, NET_N);
-    to = from;
-    const first = rnd(0, NET_N);
-    for (let k = 0; k < NET_N; k++) {
-      const j = (first + k) % NET_N;
-      if (j !== from && linked(from, j)) { to = j; break; }
+  for (const n of nodes) fillRect(snap(n.x), snap(n.y), DOT, DOT, '#afafaf');
+  for (const p of pulses) {
+    p.t += 0.08;
+    if (p.t >= 1 || !linked(p.from, p.to)) {
+      p.from = (p.t >= 1 && p.to !== p.from) ? p.to : rnd(0, NET_N);
+      p.to = p.from;
+      const first = rnd(0, NET_N);
+      for (let k = 0; k < NET_N; k++) {
+        const j = (first + k) % NET_N;
+        if (j !== p.from && linked(p.from, j)) { p.to = j; break; }
+      }
+      p.t = 0;
     }
-    t = 0;
+    const a = nodes[p.from], b = nodes[p.to];
+    fillRect(snap(a.x + (b.x - a.x) * p.t), snap(a.y + (b.y - a.y) * p.t), DOT, DOT, C.ACCENT);
   }
-  fillRect(snap(nodes[from].x + (nodes[to].x - nodes[from].x) * t), snap(nodes[from].y + (nodes[to].y - nodes[from].y) * t), DOT, DOT, C.ACCENT);
 }
+
 const streaks = Array.from({ length: 6 }, () => respawn({}, true));
 function respawn(s, anywhere) {
   s.x = anywhere ? rnd(0, W) : W + rnd(0, 90);
@@ -151,15 +147,27 @@ function drawIpomScreen(now) {
   textAt(WM_X, 222, 2, C.GRAY, 'OF MOTION');
   batteryIcon();
 }
-function drawQrScreen() {
-  fillRect(0, 0, W, H, C.BG);
+const LABEL = 'ryanrana.com', TYPE_MS = 100, ERASE_MS = 60, HOLD_MS = 2500, PAUSE_MS = 700;
+let typeStart = 0;
+function typedChars(now) {
+  const len = LABEL.length, typing = len * TYPE_MS, erasing = len * ERASE_MS;
+  let t = (now - typeStart) % (typing + HOLD_MS + erasing + PAUSE_MS);
+  if (t < typing) return [Math.floor(t / TYPE_MS), true];
+  t -= typing;
+  if (t < HOLD_MS) return [len, Math.floor(t / 500) % 2 === 0];
+  t -= HOLD_MS;
+  if (t < erasing) return [len - 1 - Math.floor(t / ERASE_MS), true];
+  return [0, Math.floor((t - erasing) / 500) % 2 === 0];
+}
+function drawQrScreen(now) {
+  const [chars, cursorOn] = typedChars(now);
+  g.drawImage(qrArt, 0, 0);
+  fillRect(142, 4, 26, 17, C.BG);
   batteryIcon();
-  textCentered(32, 4, C.WHITE, 'SCAN');
-  pixelBar(W / 2 - 18, 68, 6, C.ACCENT);
-  const px = 5, top = 86, quiet = Math.floor((W - 25 * px) / 2);
-  fillRect(0, top, W, W, C.WHITE);
-  QR.forEach((row, r) => [...row].forEach((v, c) => { if (v === '1') fillRect(quiet + c * px, top + quiet + r * px, px, px, C.BG); }));
-  textCentered(276, 2, C.WHITE, 'ryanrana.com');
+  const x = Math.floor((W - (LABEL.length * 12 - 2)) / 2), y = 282, word = LABEL.slice(0, chars);
+  textAt(x + 2, y + 2, 2, C.BG, word);
+  textAt(x, y, 2, C.WHITE, word);
+  if (cursorOn) fillRect(x + chars * 12 + 1, y - 1, 3, 17, C.ACCENT);
 }
 function drawOff(t) {
   fillRect(0, 0, W, H, C.BG);
@@ -169,7 +177,7 @@ function drawOff(t) {
 
 const AUTO_SLEEP_MS = 45000, levels = [0.5, 0.8, 1];
 let screen = 0, mode = 'on', offStart = 0, bi = 1, lastInput = performance.now();
-const input = () => { lastInput = performance.now(); };
+const input = () => { lastInput = typeStart = performance.now(); };
 const sleep = () => { if (mode === 'on') { mode = 'turning'; offStart = performance.now(); } };
 document.getElementById('bKey').onclick = () => { input(); if (mode === 'off') mode = 'on'; else if (mode === 'on') screen ^= 1; };
 document.getElementById('bBoot').onclick = () => { input(); bi = (bi + 1) % 3; cv.style.filter = `brightness(${levels[bi]})`; };
@@ -181,7 +189,7 @@ function frame(now) {
   if (mode === 'on' && now - lastInput > AUTO_SLEEP_MS) sleep();
   if (mode === 'turning') { const t = (now - offStart) / 350; if (t >= 1) mode = 'off'; else drawOff(Math.max(0, t)); }
   if (mode === 'off') fillRect(0, 0, W, H, C.BG);
-  if (mode === 'on') screen === 0 ? drawIpomScreen(now) : drawQrScreen();
+  if (mode === 'on') screen === 0 ? drawIpomScreen(now) : drawQrScreen(now);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

@@ -2,7 +2,7 @@
 
 in pursuit of motion. a tiny screen on your belt loop.
 
-two screens: the ipom logo, and a qr code to ryanrana.com.
+two screens: the ipom logo over a pixel network, and a pixel-painted qr code to ryanrana.com.
 
 ## buttons
 
@@ -37,7 +37,7 @@ a full charge is about 1.5 hrs with the screen on nonstop, or a few days of norm
    `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
 3. boards manager: install **esp32 by espressif**
 4. library manager: install **GFX Library for Arduino** (moononournation)
-5. open `ipom_keychain/ipom_keychain.ino`
+5. open `ipom_keychain/ipom_keychain.ino` (keep `qr_art.h` next to it)
 6. set these in tools:
    - board: esp32s3 dev module
    - usb cdc on boot: enabled
@@ -49,7 +49,18 @@ if the upload fails: hold boot, tap the reset button on the side, let go of boot
 
 open `preview.html` in a browser to mess with the look without the board.
 
-new qr link: run `python3 make_qr.py "https://your.link"`, then paste the rows into `QR_ROWS` in the sketch.
+## the qr screen
+
+`make_art.py` turns a link and a picture into the qr screen (`ipom_keychain/qr_art.h` for the board, `art/qr_art.js` for the preview):
+
+```
+pip install pillow
+python3 make_art.py "https://ryanrana.com" art/lake.png
+```
+
+scan it with a phone before flashing a new one. the code points straight at the link (no redirect service, nothing to sign up for), so it works as long as the site is up.
+
+the art is albert bierstadt's *canadian rockies (lake louise)*, about 1889, held by [the met](https://metmuseum.org/art/collection/search/10149) (public domain).
 
 ## pushing changes
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal QR encoder: byte mode, ECC level M, versions 1-3. Prints rows of 0/1."""
+"""Minimal QR encoder: byte mode, ECC level M (versions 1-3) or Q (1-2). Prints rows of 0/1."""
 import sys
 
 def gf_mul(x, y):
@@ -29,13 +29,16 @@ def rs_remainder(data, div):
             res[i] ^= gf_mul(c, factor)
     return res
 
-# version: (data codewords, ec codewords, alignment centers) for ECC M, single block
-TABLE = {1: (16, 10, []), 2: (28, 16, [6, 18]), 3: (44, 26, [6, 22])}
+# level: {version: (data codewords, ec codewords, alignment centers)}, single block only
+TABLE = {'M': {1: (16, 10, []), 2: (28, 16, [6, 18]), 3: (44, 26, [6, 22])},
+         'Q': {1: (13, 13, []), 2: (22, 22, [6, 18])}}
+LEVEL_BITS = {'M': 0, 'Q': 3}
 
-def encode(text):
+def encode(text, level='M', score=None):
+    """score(matrix) picks the mask (lowest wins); default is the standard penalty rule."""
     data = text.encode()
-    for ver in (1, 2, 3):
-        dcw, ecw, align = TABLE[ver]
+    for ver in TABLE[level]:
+        dcw, ecw, align = TABLE[level][ver]
         if len(data) + 2 <= dcw:
             break
     else:
@@ -77,7 +80,7 @@ def encode(text):
                 for dx in range(-2, 3):
                     setf(align[i] + dx, align[j] + dy, max(abs(dx), abs(dy)) != 1)
     def draw_format(mask):
-        data5 = (0 << 3) | mask        # ECC M = 0
+        data5 = (LEVEL_BITS[level] << 3) | mask
         rem = data5
         for _ in range(10):
             rem = (rem << 1) ^ ((rem >> 9) * 0x537)
@@ -139,7 +142,7 @@ def encode(text):
     best = None
     for m in range(8):
         apply(m); draw_format(m)
-        s = penalty()
+        s = score(M) if score else penalty()
         if best is None or s < best[0]:
             best = (s, m)
         apply(m)  # undo (XOR)

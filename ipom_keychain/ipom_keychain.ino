@@ -8,7 +8,7 @@
 
   Screens
     1  IPOM wordmark over a pixel network, with motion streaks
-    2  QR code -> https://ryanrana.com
+    2  QR code -> https://ryanrana.com, painted in pixels (art in qr_art.h)
 
   Controls
     KEY  (GPIO14) : switch screen   |  wakes it up when the screen is off
@@ -21,6 +21,7 @@
 #include <Arduino_GFX_Library.h>
 #include <driver/gpio.h>
 #include <driver/rtc_io.h>
+#include "qr_art.h"   // the whole QR screen, made by make_art.py
 
 // ---------------- Settings ----------------
 #define FLIP             0   // 1 = turn the picture 180 degrees (if it reads upside down)
@@ -44,6 +45,7 @@ const uint8_t  BRIGHTNESS[]  = {50, 130, 255};  // lower = longer battery
 // Kept above every function: Arduino adds prototypes that need them.
 struct Streak { float x, y, len, spd; uint16_t c; };
 struct Node { float x, y, vx, vy; };
+struct Pulse { int from, to; float t; };
 struct Btn {
   uint8_t pin;
   bool down;
@@ -59,39 +61,11 @@ const uint16_t C_BG    = rgb(0, 0, 0);
 const uint16_t C_WHITE = rgb(236, 236, 236);
 const uint16_t C_GRAY  = rgb(110, 110, 110);
 const uint16_t C_DIM   = rgb(45, 45, 45);
-const uint16_t C_LINK  = rgb(80, 80, 80);
+const uint16_t C_LINK  = rgb(112, 112, 112);
+const uint16_t C_NODE  = rgb(175, 175, 175);
 const uint16_t C_ACCENT = rgb(ACCENT_RGB);
 
-// QR code for "https://ryanrana.com" (25x25, error correction M).
-// To change the link, run:  python3 make_qr.py "https://your.link"  and paste the rows here.
-const uint8_t QR_N = 25;
-const char *QR_ROWS[QR_N] = {
-  "1111111000100000101111111",
-  "1000001000110101001000001",
-  "1011101010111010101011101",
-  "1011101011010110001011101",
-  "1011101011100100001011101",
-  "1000001010111111101000001",
-  "1111111010101010101111111",
-  "0000000011101011000000000",
-  "1011111000100111001111100",
-  "0011000010000100110100010",
-  "0000011001011011000011011",
-  "1110100111001010111000001",
-  "0101101101010000011110111",
-  "1001000110101100100101010",
-  "1011111000000111101111011",
-  "1001110111101101011110001",
-  "1010011100101011111110100",
-  "0000000010100001100011000",
-  "1111111001111000101010111",
-  "1000001011010010100011001",
-  "1011101010010001111110111",
-  "1011101010101111111011111",
-  "1011101010000111000001101",
-  "1000001001001100110111001",
-  "1111111010001010000111111",
-};
+// The address typed out under the QR code. To change the link itself, run make_art.py.
 const char *QR_LABEL = "ryanrana.com";
 
 // ---------------- Display (portrait) ----------------
@@ -181,7 +155,7 @@ void pixelBar(int x, int y, int n, uint16_t c) {   // a row of n pixel blocks
 }
 
 // ---------------- Pixel network ----------------
-const int NET_N = 18, NET_TOP = 28, NET_BOT = 180, NET_LINK = 50;   // LINK = how close two nodes connect
+const int NET_N = 30, NET_TOP = 24, NET_BOT = 182, NET_LINK = 44;   // LINK = how close two nodes connect
 Node nodes[NET_N];
 
 void initNet() {
@@ -212,28 +186,29 @@ void drawNet() {
     for (int j = i + 1; j < NET_N; j++) {
       if (!linked(i, j)) continue;
       float dx = nodes[j].x - nodes[i].x, dy = nodes[j].y - nodes[i].y;
-      int steps = max(fabsf(dx), fabsf(dy)) / 6;
+      int steps = max(fabsf(dx), fabsf(dy)) / 4;
       for (int k = 1; k < steps; k++)
         gfx->fillRect(snap(nodes[i].x + dx * k / steps), snap(nodes[i].y + dy * k / steps), 2, 2, C_LINK);
     }
-  for (auto &n : nodes) gfx->fillRect(snap(n.x), snap(n.y), DOT, DOT, C_GRAY);
+  for (auto &n : nodes) gfx->fillRect(snap(n.x), snap(n.y), DOT, DOT, C_NODE);
 
-  // one red signal hopping from node to node
-  static int from = 0, to = 0;
-  static float t = 1;
-  t += 0.08f;
-  if (t >= 1 || !linked(from, to)) {
-    from = (t >= 1 && to != from) ? to : random(NET_N);
-    to = from;
-    int first = random(NET_N);
-    for (int k = 0; k < NET_N; k++) {
-      int j = (first + k) % NET_N;
-      if (j != from && linked(from, j)) { to = j; break; }
+  // red signals hopping from node to node
+  static Pulse pulses[3] = {{0, 0, 1.0f}, {0, 0, 0.66f}, {0, 0, 0.33f}};
+  for (auto &p : pulses) {
+    p.t += 0.08f;
+    if (p.t >= 1 || !linked(p.from, p.to)) {
+      p.from = (p.t >= 1 && p.to != p.from) ? p.to : random(NET_N);
+      p.to = p.from;
+      int first = random(NET_N);
+      for (int k = 0; k < NET_N; k++) {
+        int j = (first + k) % NET_N;
+        if (j != p.from && linked(p.from, j)) { p.to = j; break; }
+      }
+      p.t = 0;
     }
-    t = 0;
+    const Node &a = nodes[p.from], &b = nodes[p.to];
+    gfx->fillRect(snap(a.x + (b.x - a.x) * p.t), snap(a.y + (b.y - a.y) * p.t), DOT, DOT, C_ACCENT);
   }
-  gfx->fillRect(snap(nodes[from].x + (nodes[to].x - nodes[from].x) * t),
-                snap(nodes[from].y + (nodes[to].y - nodes[from].y) * t), DOT, DOT, C_ACCENT);
 }
 
 // ---------------- Motion streaks ----------------
@@ -310,23 +285,38 @@ void drawIpomScreen(uint32_t now) {
   batteryIcon();
 }
 
-void drawQrScreen() {
-  gfx->fillScreen(C_BG);
+// ---------------- Typewriter ----------------
+// Types the address, holds, deletes, repeats. The bar cursor blinks while it waits.
+const uint32_t TYPE_MS = 100, ERASE_MS = 60, HOLD_MS = 2500, PAUSE_MS = 700;
+uint32_t typeStart = 0;
+
+int typedChars(uint32_t now, bool &cursorOn) {
+  const int len = strlen(QR_LABEL);
+  const uint32_t typing = len * TYPE_MS, erasing = len * ERASE_MS;
+  uint32_t t = (now - typeStart) % (typing + HOLD_MS + erasing + PAUSE_MS);
+  cursorOn = true;
+  if (t < typing) return t / TYPE_MS;
+  t -= typing;
+  if (t < HOLD_MS) { cursorOn = (t / 500) % 2 == 0; return len; }
+  t -= HOLD_MS;
+  if (t < erasing) return len - 1 - t / ERASE_MS;
+  cursorOn = ((t - erasing) / 500) % 2 == 0;
+  return 0;
+}
+
+void drawQrScreen(int chars, bool cursorOn) {
+  // the cast picks the fast copy; the data is only read
+  gfx->draw16bitRGBBitmap(0, 0, const_cast<uint16_t *>(QR_ART), SCREEN_W, SCREEN_H);
+  gfx->fillRect(142, 4, 26, 17, C_BG);   // so the battery reads over the sky
   batteryIcon();
 
-  textCentered(32, 4, C_WHITE, "SCAN");
-  pixelBar(SCREEN_W / 2 - 18, 68, 6, C_ACCENT);
-
-  // white square the full width of the screen: 22 px quiet zone = 4.4 modules
-  const int px = 5, top = 86;
-  const int quiet = (SCREEN_W - QR_N * px) / 2;
-  gfx->fillRect(0, top, SCREEN_W, SCREEN_W, C_WHITE);
-  for (int r = 0; r < QR_N; r++)
-    for (int c = 0; c < QR_N; c++)
-      if (QR_ROWS[r][c] == '1')
-        gfx->fillRect(quiet + c * px, top + quiet + r * px, px, px, C_BG);
-
-  textCentered(276, 2, C_WHITE, QR_LABEL);
+  const int x = (SCREEN_W - ((int)strlen(QR_LABEL) * 12 - 2)) / 2, y = 282;
+  gfx->setTextSize(2);
+  for (int i = 0; i < chars; i++) {   // black drop shadow, then the letter
+    gfx->drawChar(x + i * 12 + 2, y + 2, QR_LABEL[i], C_BG, C_BG);
+    gfx->drawChar(x + i * 12, y, QR_LABEL[i], C_WHITE, C_WHITE);
+  }
+  if (cursorOn) gfx->fillRect(x + chars * 12 + 1, y - 1, 3, 17, C_ACCENT);
 }
 
 // "old TV switching off" effect
@@ -470,6 +460,7 @@ void setup() {
 
 void nextScreen() {
   screen = (screen + 1) % 2;
+  typeStart = millis();   // start typing from the first letter
   needRedraw = true;
 }
 
@@ -506,9 +497,17 @@ void loop() {
   if (screen == 0) {
     drawIpomScreen(now);
     gfx->flush();
-  } else if (needRedraw) {   // QR screen doesn't move: draw it once
-    drawQrScreen();
-    gfx->flush();
+  } else {   // QR screen: redraw only when the typed text or cursor changes
+    static int shownChars = -1;
+    static bool shownCursor = false;
+    bool cursorOn;
+    int chars = typedChars(millis(), cursorOn);
+    if (needRedraw || chars != shownChars || cursorOn != shownCursor) {
+      drawQrScreen(chars, cursorOn);
+      gfx->flush();
+      shownChars = chars;
+      shownCursor = cursorOn;
+    }
   }
   needRedraw = false;
 
