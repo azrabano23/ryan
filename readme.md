@@ -1,8 +1,6 @@
-# ipom
+# ryan
 
-in pursuit of motion. a tiny screen on your belt loop.
-
-two screens: the ipom logo over a pixel network, and a qr code to ryanrana.com on pixel-art mars.
+for ryan. we'll always be bullish on you.
 
 ## buttons
 
@@ -75,5 +73,3 @@ no write access? fork it and open a pr.
 - lilygo t-display-s3 (touch), esp32-s3, 170x320 screen
 - 150mah lipo, 1.25mm plug
 - tether tab + retractable reel
-
-`ui-brief.md` has the full specs: pins, colors and power rules.
