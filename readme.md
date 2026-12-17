@@ -37,7 +37,7 @@ a full charge is about 1.5 hrs with the screen on nonstop, or a few days of norm
    `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
 3. boards manager: install **esp32 by espressif**
 4. library manager: install **GFX Library for Arduino** (moononournation)
-5. open `ipom_keychain/ipom_keychain.ino` (keep `qr_art.h` next to it)
+5. open `ipom_keychain/ipom_keychain.ino` (keep the folder together: it needs `qr_art.h` and `github_data.h`)
 6. set these in tools:
    - board: esp32s3 dev module
    - usb cdc on boot: enabled
@@ -45,9 +45,23 @@ a full charge is about 1.5 hrs with the screen on nonstop, or a few days of norm
    - psram: opi psram
 7. plug it in, pick the port, hit upload
 
-if the upload fails: hold boot, tap the reset button on the side, let go of boot, then upload again.
+built and tested with esp32 core 4.0.0 and GFX Library 1.7.0.
 
-open `preview.html` in a browser to mess with the look without the board (it loads `art/qr_art.js`).
+if the port isn't there, it's asleep: press key first. if the upload fails, just try again. still failing: hold boot, tap the reset button on the side, let go of boot, then upload.
+
+open `preview.html` in a browser to mess with the look without the board (it loads `art/qr_art.js` and `art/github_data.js`). click or space = tap.
+
+## how the code is laid out
+
+everything is in `ipom_keychain/ipom_keychain.ino`, top to bottom:
+
+- settings, pins, colours
+- art helpers: the picture is drawn into an 85x160 grid of 2x2 "art pixels" (`artPx`, `drawSprite`, `drawSky`, `drawMars`), then pushed to the screen in one go
+- one `drawXScreen(now)` per screen: `drawIpomScreen`, `drawQrScreen`, `drawGithubScreen`, `drawGameScreen`
+- the game (`gameReset`, `gameTap`, `gameStep`)
+- screen switching, buttons, touch, sleep, `setup()`, `loop()`
+
+to add your own screen: write `void drawMyScreen(uint32_t now)`, add it to `drawScreen()`, and bump `SCREENS`. touch only says *that* it was tapped, not where.
 
 ## the qr screen
 

@@ -11,8 +11,7 @@
        an astronaut walking by. Switching screens launches the rocket.
     2  QR code -> https://ryanrana.com, built into turning pixel-art Mars (art in qr_art.h);
        a rocket lands, an astronaut walks round the planet, a moon orbits, stars twinkle
-
-    3  github.com/RyanRana: current streak and the contribution graph (snapshot in github_data.h)
+    3  github.com/RyanRana: contributions this year, the graph and the streak (snapshot in github_data.h)
     4  LIFTOFF: one-tap rocket game, best score kept through sleep
 
   Controls
