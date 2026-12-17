@@ -419,16 +419,21 @@ void centeredShadow(int y, uint8_t size, uint16_t c, const char *s) {
   textAt(x, y, size, c, s);
 }
 
-// a number in the wordmark's leaning blocks, centred
-void blockNumber(int n, int y, uint16_t c, int grow) {
-  char s[8];
-  snprintf(s, sizeof s, "%d", n);
-  int len = strlen(s), x0 = (SCREEN_W - (len * 6 - 1) * CELL - 6) / 2;
-  for (int k = 0; k < len; k++)
-    for (int col = 0; col < 5; col++)
+// digits and commas in the wordmark's leaning blocks, centred
+void blockText(const char *s, int y, uint16_t c, int grow) {
+  int cols = -1;
+  for (const char *p = s; *p; p++) cols += *p == ',' ? 2 : 6;
+  int x = (SCREEN_W - cols * CELL - 6) / 2;
+  for (const char *p = s; *p; p++) {
+    const uint8_t comma[1] = {0x60};
+    const uint8_t *glyph = *p == ',' ? comma : DIGITS[*p - '0'];
+    int w = *p == ',' ? 1 : 5;
+    for (int col = 0; col < w; col++)
       for (int row = 0; row < 7; row++)
-        if (DIGITS[s[k] - '0'][col] >> row & 1)
-          gfx->fillRect(x0 + (k * 6 + col) * CELL + (6 - row) - grow, y + row * CELL - grow, DOT + 2 * grow, DOT + 2 * grow, c);
+        if (glyph[col] >> row & 1)
+          gfx->fillRect(x + col * CELL + (6 - row) - grow, y + row * CELL - grow, DOT + 2 * grow, DOT + 2 * grow, c);
+    x += (w + 1) * CELL;
+  }
 }
 
 void withCommas(int n, char *out) {   // 4259 -> "4,259"
@@ -451,14 +456,16 @@ void drawGithubScreen(uint32_t now) {
   snprintf(buf, sizeof buf, "@%s", GH_USER);
   centeredShadow(30, 2, C_LILAC, buf);
 
-  int shown = min(GH_STREAK, (int)(t / 90));
-  blockNumber(shown, 62, C_HALO, 2);
-  blockNumber(shown, 62, C_WHITE, 0);
-  centeredShadow(116, 2, C_WHITE, "DAY STREAK");
-  pixelBar((SCREEN_W - 8 * CELL + 1) / 2, 140, 8, C_ACCENT);
+  float p = min(1.0f, t / 1400.0f);   // the total counts up, easing in
+  withCommas((int)lroundf(GH_TOTAL * (1 - (1 - p) * (1 - p) * (1 - p))), buf);
+  blockText(buf, 62, C_HALO, 2);
+  blockText(buf, 62, C_WHITE, 0);
+  centeredShadow(116, 2, C_WHITE, "CONTRIBUTIONS");
+  centeredShadow(136, 1, C_LILAC, "IN THE LAST YEAR");
+  pixelBar((SCREEN_W - 8 * CELL + 1) / 2, 150, 8, C_ACCENT);
 
   // the graph: one column a week, Sunday on top, this week on the right
-  const int P = 6, gx = (SCREEN_W - GH_WEEKS * P + 1) / 2, gy = 162;
+  const int P = 6, gx = (SCREEN_W - GH_WEEKS * P + 1) / 2, gy = 170;
   gfx->fillRect(gx - 4, gy - 4, GH_WEEKS * P + 7, 7 * P + 7, C_HALO);
   for (int w = 0; w < GH_WEEKS && t >= w * 28; w++)
     for (int d = 0; d < 7; d++) {
@@ -468,11 +475,10 @@ void drawGithubScreen(uint32_t now) {
       gfx->fillRect(gx + w * P, gy + d * P, P - 1, P - 1, today && (now / 450) % 2 ? C_WHITE : GH_INK[lv]);
     }
 
-  withCommas(GH_TOTAL, buf);
-  centeredShadow(220, 3, C_WHITE, buf);
-  centeredShadow(250, 1, C_LILAC, "CONTRIBUTIONS THIS YEAR");
+  snprintf(buf, sizeof buf, "%d DAY STREAK", GH_STREAK);
+  centeredShadow(228, 2, C_WHITE, buf);
   snprintf(buf, sizeof buf, "LONGEST STREAK: %d DAYS", GH_LONGEST);
-  centeredShadow(266, 1, C_LILAC, buf);
+  centeredShadow(252, 1, C_LILAC, buf);
   snprintf(buf, sizeof buf, "UPDATED %s", GH_ASOF);
   centeredShadow(300, 1, C_GRAY, buf);
   batteryIcon();
@@ -884,7 +890,12 @@ void loop() {
     setBacklight(BRIGHTNESS[brightIdx]);
   }
   if (a == 2) goToSleep();
-  if (b == 1) nextScreen();
+  if (b == 1) {
+    // Pressing KEY can knock the screen's controller into a garbled state (the button sits
+    // right by the display's ribbon), so set the panel up again before moving on (about a tenth of a second).
+    panel->begin(GFX_SKIP_DATABUS_BEGIN);
+    nextScreen();
+  }
 #if USE_TOUCH
   // the chip can pulse once while starting up, so ignore the first half second
   if (screen == 3) {   // in the game a touch steers, the moment it lands

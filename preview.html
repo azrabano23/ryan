@@ -236,12 +236,16 @@ function centeredShadow(y, size, c, s) {
   const x = Math.floor((W - (s.length * 6 * size - size)) / 2);
   textAt(x + size, y + size, size, C.HALO, s); textAt(x, y, size, c, s);
 }
-function blockNumber(n, y, c, grow) {
-  const s = String(n), x0 = Math.floor((W - (s.length * 6 - 1) * CELL - 6) / 2);
-  [...s].forEach((ch, k) => DIGITS[+ch].forEach((col, ci) => {
-    for (let row = 0; row < 7; row++)
-      if (col >> row & 1) fillRect(x0 + (k * 6 + ci) * CELL + (6 - row) - grow, y + row * CELL - grow, DOT + 2 * grow, DOT + 2 * grow, c);
-  }));
+function blockText(s, y, c, grow) {
+  let x = Math.floor((W - ([...s].reduce((n, ch) => n + (ch === ',' ? 2 : 6), -1)) * CELL - 6) / 2);
+  for (const ch of s) {
+    const glyph = ch === ',' ? [0x60] : DIGITS[+ch];
+    glyph.forEach((col, ci) => {
+      for (let row = 0; row < 7; row++)
+        if (col >> row & 1) fillRect(x + ci * CELL + (6 - row) - grow, y + row * CELL - grow, DOT + 2 * grow, DOT + 2 * grow, c);
+    });
+    x += (glyph.length + 1) * CELL;
+  }
 }
 function drawGithubScreen(now) {
   g.imageSmoothingEnabled = false;
@@ -249,11 +253,12 @@ function drawGithubScreen(now) {
   drawStars(now);
   const t = Math.max(0, now - ghStart);
   centeredShadow(30, 2, C.LILAC, '@' + GH.user);
-  const shown = Math.min(GH.streak, Math.floor(t / 90));
-  blockNumber(shown, 62, C.HALO, 2); blockNumber(shown, 62, C.WHITE, 0);
-  centeredShadow(116, 2, C.WHITE, 'DAY STREAK');
-  pixelBar(Math.floor((W - 8 * CELL + 1) / 2), 140, 8, C.ACCENT);
-  const P = 6, n = GH.grid.length, gx = Math.floor((W - n * P + 1) / 2), gy = 162;
+  const p = Math.min(1, t / 1400), total = Math.round(GH.total * (1 - (1 - p) ** 3)).toLocaleString('en-US');
+  blockText(total, 62, C.HALO, 2); blockText(total, 62, C.WHITE, 0);
+  centeredShadow(116, 2, C.WHITE, 'CONTRIBUTIONS');
+  centeredShadow(136, 1, C.LILAC, 'IN THE LAST YEAR');
+  pixelBar(Math.floor((W - 8 * CELL + 1) / 2), 150, 8, C.ACCENT);
+  const P = 6, n = GH.grid.length, gx = Math.floor((W - n * P + 1) / 2), gy = 170;
   fillRect(gx - 4, gy - 4, n * P + 7, 7 * P + 7, C.HALO);
   for (let w = 0; w < n && t >= w * 28; w++)
     for (let d = 0; d < 7; d++) {
@@ -262,9 +267,8 @@ function drawGithubScreen(now) {
       const today = w === n - 1 && (d === 6 || GH.grid[w][d + 1] > 4);
       fillRect(gx + w * P, gy + d * P, P - 1, P - 1, today && Math.floor(now / 450) % 2 ? C.WHITE : GH_INK[lv]);
     }
-  centeredShadow(220, 3, C.WHITE, GH.total.toLocaleString('en-US'));
-  centeredShadow(250, 1, C.LILAC, 'CONTRIBUTIONS THIS YEAR');
-  centeredShadow(266, 1, C.LILAC, `LONGEST STREAK: ${GH.longest} DAYS`);
+  centeredShadow(228, 2, C.WHITE, `${GH.streak} DAY STREAK`);
+  centeredShadow(252, 1, C.LILAC, `LONGEST STREAK: ${GH.longest} DAYS`);
   centeredShadow(300, 1, C.GRAY, 'UPDATED ' + GH.asof);
   batteryIcon();
 }
