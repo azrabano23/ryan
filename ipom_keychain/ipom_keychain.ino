@@ -294,6 +294,7 @@ uint32_t typeStart = 0;
 
 int typedChars(uint32_t now, bool &cursorOn) {
   const int len = strlen(QR_LABEL);
+  if ((int32_t)(now - typeStart) < 0) { cursorOn = false; return 0; }   // still panning in
   uint32_t t = now - typeStart;
   if (t < len * TYPE_MS) { cursorOn = true; return t / TYPE_MS; }
   t -= len * TYPE_MS;
@@ -420,7 +421,7 @@ void drawAstronaut(uint32_t t) {
 
 void drawQrScreen(uint32_t now) {
   fb = gfx->getFramebuffer();
-  uint32_t t = now - typeStart;             // the scene starts over each time this screen opens
+  int32_t t = now - typeStart;              // the scene starts over each time this screen opens
   for (int i = 0; i < ART_W * ART_H; i++) artPx(i % ART_W, i / ART_W, SKY_PAL[nibble(SKY_ART, i)]);
   drawStars(now);
   drawMoon(now, false);
@@ -429,9 +430,11 @@ void drawQrScreen(uint32_t now) {
     uint8_t k = nibble(planet, i);
     if (k) artPx(i % ART_W, PLANET_Y + i / ART_W, PLANET_PAL[k]);
   }
+  for (int r = 0; r < QR_N; r++)            // the code, in finer blocks than the art
+    for (int c = 0; c < QR_N; c++)
+      if (QR_ROWS[r] >> c & 1) gfx->fillRect(QR_SX + c * QR_PX, QR_SY + r * QR_PX, QR_PX, QR_PX, QR_INK);
   drawMoon(now, true);
-  drawRocket(t);
-  drawAstronaut(t);
+  if (t >= 0) { drawRocket(t); drawAstronaut(t); }
   batteryIcon();
 
   bool cursorOn;
@@ -443,6 +446,39 @@ void drawQrScreen(uint32_t now) {
     gfx->drawChar(x + i * 12, y, QR_LABEL[i], C_WHITE, C_WHITE);
   }
   if (cursorOn) gfx->fillRect(x + chars * 12 + 1, y - 1, 3, 17, C_ACCENT);
+}
+
+// ---------------- Switching screens ----------------
+// The camera pans up into space behind a rocket lifting off (or back down). Needs a spare frame in PSRAM.
+const uint32_t PAN_MS = 700;
+uint32_t panStart = 0;
+uint16_t *panBuf = nullptr;
+uint8_t screen = 0;
+
+void drawScreen(uint8_t s, uint32_t now) {
+  if (s == 0) drawIpomScreen(now);
+  else drawQrScreen(now);
+}
+
+void drawPan(uint32_t now, float p) {
+  const int W = SCREEN_W, H = SCREEN_H, BYTES = sizeof(uint16_t);
+  float e = p * p * (3 - 2 * p);
+  int off = (int)(H * e), keep = H - off;
+  bool up = screen == 1;
+  fb = gfx->getFramebuffer();
+  drawScreen(screen ^ 1, now);             // the one leaving
+  memcpy(panBuf, fb, W * H * BYTES);
+  drawScreen(screen, now);                 // the one arriving
+  if (up) {   // leaving slides down, arriving comes in from the top
+    memmove(fb, fb + keep * W, off * W * BYTES);
+    memcpy(fb + off * W, panBuf, keep * W * BYTES);
+    float y = ART_H + 14 - (ART_H + 30) * p * p;   // the rocket climbs past the camera
+    drawSprite((now / 80) & 1 ? SPR_FIRE1 : SPR_FIRE2, SPR_FIRE1_W, SPR_FIRE1_H, SPR_FIRE1_H, ART_W / 2.0f, y, 0);
+    drawSprite(SPR_ROCKET, SPR_ROCKET_W, SPR_ROCKET_H, 0, ART_W / 2.0f, y, 0);
+  } else {    // leaving slides up, arriving comes in from below
+    memmove(fb + keep * W, fb, off * W * BYTES);
+    memcpy(fb, panBuf + off * W, keep * W * BYTES);
+  }
 }
 
 // "old TV switching off" effect
@@ -544,7 +580,6 @@ void goToSleep() {
 }
 
 // ---------------- Main ----------------
-uint8_t screen = 0;
 uint8_t brightIdx = 1;
 uint32_t lastBatt = 0, startedAt = 0;
 
@@ -570,6 +605,7 @@ void setup() {
   randomSeed(esp_random());
   for (auto &s : streaks) respawn(s, true);
   initNet();
+  panBuf = (uint16_t *)ps_malloc(SCREEN_W * SCREEN_H * sizeof(uint16_t));   // no PSRAM: switch without the pan
 #if USE_TOUCH
   touchBegin();
 #endif
@@ -581,11 +617,13 @@ void setup() {
   setBacklight(BRIGHTNESS[brightIdx]);
 
   lastInput = lastBatt = startedAt = millis();
+  panStart = startedAt - PAN_MS;   // no pan on the first screen
 }
 
 void nextScreen() {
   screen = (screen + 1) % 2;
-  typeStart = millis();   // start the typing and the landing over
+  panStart = millis();
+  typeStart = panStart + (panBuf ? PAN_MS : 0);   // start the typing and the landing over, after the pan
 }
 
 void loop() {
@@ -615,8 +653,8 @@ void loop() {
     lastBatt = now;
   }
 
-  if (screen == 0) drawIpomScreen(now);
-  else drawQrScreen(now);
+  if (panBuf && now - panStart < PAN_MS) drawPan(now, (now - panStart) / (float)PAN_MS);
+  else drawScreen(screen, now);
   gfx->flush();
 
   uint32_t spent = millis() - now;   // ~30 fps cap

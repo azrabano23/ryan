@@ -5,12 +5,12 @@
     python3 make_art.py                     # https://ryanrana.com
     python3 make_art.py "https://your.link"
 
-Writes ipom_keychain/qr_art.h (for the board), the ART block in preview.html and art/qr_screen.png.
-Drawn here: the sky, and every frame of the planet's turn with the code in it, on a grid of
-2x2-pixel blocks. The sketch and the preview animate the rest (stars, moon, rocket, astronaut)
-from the sprites and positions written out here. Scan a new one with a phone before flashing.
+Writes ipom_keychain/qr_art.h (for the board), art/qr_art.js (for preview.html) and art/qr_screen.png.
+Drawn here: the sky, and every frame of the planet's turn, on a grid of 2x2-pixel blocks, with flat
+light ground where the code goes. The sketch and the preview draw the code (3 px modules) and animate
+the rest (stars, moon, rocket, astronaut) from the bits, sprites and positions written out here. Scan a new one with a phone before flashing.
 """
-import base64, io, json, math, random, re, sys
+import base64, io, json, math, random, sys
 import numpy as np
 from PIL import Image
 from make_qr import encode
@@ -18,11 +18,11 @@ from make_qr import encode
 W, H = 170, 320                          # the screen
 P = 2                                    # one art pixel = P x P screen pixels
 AW, AH = W // P, H // P                  # the art grid: all positions below are in art pixels
-MOD = 3                                  # art pixels per QR module
 CX, CY, R = 42.5, 75, 51                 # the planet
-QR_X, QR_Y = 11, 43                      # top left corner of the code
+QR_PX = 3                                # screen pixels per QR module: the code is drawn on the board,
+QR_SX, QR_SY = 58, 118                   # finer than the art, with its top left corner here (screen pixels)
 SHADOW_AT = 49                           # night starts this far from the planet's centre, lower left
-CALM = 6                                 # margin round the code where the ground stays light, for the scanner
+CALM = 6                                 # art pixels round the code where the ground stays light, for the scanner
 FRAMES = 120                             # pictures in one full turn of the planet
 TEXT_ROWS = range(138, 152)              # behind the typed address: no stars
 
@@ -32,8 +32,7 @@ STAR = [(120, 104, 190), (168, 160, 224), (236, 244, 255)]
 MARS = [(28, 8, 14), (64, 16, 16), (108, 32, 22), (154, 52, 30),
         (204, 84, 42), (236, 120, 62), (250, 160, 96), (255, 200, 146)]
 ICE = [(214, 176, 168), (244, 226, 214), (255, 250, 240)]
-INK = 1                                  # QR dots and corner squares: this MARS maroon
-DOT = 'plus'                             # data module shape in its 3x3 cell: 'plus' (round dot) or 'square2'
+INK = 1                                  # the code's modules: this MARS maroon
 GROUND = (0.9, 0.9, 0.0)                 # ground under the code: lowest level, middle level, texture kept.
                                          # Any texture there cost scans on some frames, so it is flat.
 BAYER = np.array(((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5)))
@@ -141,9 +140,9 @@ def despeckle(a):
     lone = (up == down) & (up == left) & (up == right) & (a != up)
     return np.where(lone, up, a)
 
-def planet(qr):
-    """Every frame of one turn, as indices into [clear] + MARS + ICE, for rows y0 .. y0 + rows - 1."""
-    n = len(qr)
+def planet(n):
+    """Every frame of one turn, as indices into [clear] + MARS + ICE, for rows y0 .. y0 + rows - 1.
+    The ground under the n x n code stays flat and light; the code itself is drawn on top."""
     y0, y1 = int(CY - R), int(math.ceil(CY + R))
     y, x = np.mgrid[y0:y1 + 1, 0:AW]
     dx, dy = x + 0.5 - CX, y + 0.5 - CY
@@ -153,31 +152,15 @@ def planet(qr):
     nz = np.sqrt(clamp(1 - nx ** 2 - ny ** 2))
     lat, lon0 = np.arcsin(np.clip(-ny, -1, 1)), np.arctan2(nx, nz)
 
-    # what does not turn: the sunlight, the night side, the calm ground round the code, the code
+    # what does not turn: the sunlight, the night side, the calm ground round the code
     light = 0.76 + 0.20 * (0.60 * nx - 0.62 * ny)
     toward, across = (-dx + dy) / 1.414, (dx + dy) / 1.414
     past = toward - SHADOW_AT * np.sqrt(clamp(1 - (across / R) ** 2))
     night = 0.24 * clamp((past + 9) / 9) + 0.75 * clamp((past + 0.5) / 4)
-    half = n * MOD / 2
-    u, v = x + 0.5 - QR_X - half, y + 0.5 - QR_Y - half
+    half = n * QR_PX / 2 / P                                       # the code, in art pixels
+    u = x + 0.5 - (QR_SX / P + half)
+    v = y + 0.5 - (QR_SY / P + half)
     calm = clamp((half + CALM + 3 - (u ** 4 + v ** 4) ** 0.25) / 3)
-    Q = np.array(qr, bool)
-    def on(r, c):
-        return (r >= 0) & (r < n) & (c >= 0) & (c < n) & Q[np.clip(r, 0, n - 1), np.clip(c, 0, n - 1)]
-    mr, mc = (y - QR_Y) // MOD, (x - QR_X) // MOD
-    module = on(mr, mc)
-    jr, ic = (y - QR_Y) % MOD, (x - QR_X) % MOD
-    shape = (jr == 1) | (ic == 1) if DOT == 'plus' else (jr < 2) & (ic < 2)
-    # the three corner squares stay solid and square, so phones can find the code
-    ink = np.zeros_like(module)
-    for fx0, fy0 in ((QR_X, QR_Y), (QR_X + (n - 7) * MOD, QR_Y), (QR_X, QR_Y + (n - 7) * MOD)):
-        ex, ey = x - fx0 - 10, y - fy0 - 10                            # from the square's centre
-        ax, ay = np.abs(ex), np.abs(ey)
-        d = np.maximum(ax, ay)
-        inside = (d <= 10) & True
-        ink |= inside & ((d >= 8) | (d <= 4))
-        module &= ~(d <= 10)
-    ink |= module & shape
 
     rng = random.Random(21)
     craters = [(rng.uniform(0, 2 * math.pi), rng.uniform(-1.1, 1.1), rng.choice((1.5, 2, 2, 2.5, 3, 4, 5.5)))
@@ -206,7 +189,6 @@ def planet(qr):
         ice = lat > 1.06 + 0.18 * (cap(tu * 24, tv * 24) - 0.5)
         idx = np.where(ice, 1 + len(MARS) + dither(len(ICE), level + 0.05, x, y), 1 + dither(len(MARS), level, x, y, 3.0))
         idx = despeckle(idx)
-        idx = np.where(ink, 1 + INK, idx)
         idx = np.where(rim, len(MARS), idx)                             # sunlit edge
         frames.append(np.where(disc, idx, 0).astype(np.uint8))
     return y0, frames
@@ -233,21 +215,29 @@ def png_uri(img):
 def c_list(values, per_line=40):
     return ',\n'.join('  ' + ','.join(map(str, values[i:i + per_line])) for i in range(0, len(values), per_line))
 
-def compose(sky_idx, y0, frame):
+def compose(sky_idx, y0, frame, qr):
     """One whole screen without the animated bits, for checking and scanning."""
     pal_sky = np.array([shown(c) for c in SKY + STAR])
     pal_planet = np.array([(0, 0, 0)] + [shown(c) for c in MARS + ICE])
     art = pal_sky[sky_idx]
     rows = art[y0:y0 + frame.shape[0]]
     rows[frame > 0] = pal_planet[frame][frame > 0]
-    return Image.fromarray(art.astype(np.uint8)).resize((W, H), Image.NEAREST)
+    screen = np.array(Image.fromarray(art.astype(np.uint8)).resize((W, H), Image.NEAREST))
+    for r, row in enumerate(qr):
+        for c, on in enumerate(row):
+            if on:
+                y, x = QR_SY + r * QR_PX, QR_SX + c * QR_PX
+                screen[y:y + QR_PX, x:x + QR_PX] = shown(MARS[INK])
+    return Image.fromarray(screen)
 
 def main():
     text = sys.argv[1] if len(sys.argv) > 1 else 'https://ryanrana.com'
     # Capitals make a smaller code, so its blocks can be bigger. Only safe for a bare domain.
     short = text.upper() if text.count('/') <= 2 and '?' not in text else text
     sky_idx, twinkles = sky()
-    y0, frames = planet(encode(short, level='M'))
+    qr = encode(short, level='M')
+    y0, frames = planet(len(qr))
+    qr_rows = [sum(1 << c for c, on in enumerate(row) if on) for row in qr]
     rows = frames[0].shape[0]
     shooters = [(x, y, dx / math.hypot(dx, dy), dy / math.hypot(dx, dy)) for x, y, dx, dy in SHOOTERS]
 
@@ -268,6 +258,10 @@ def main():
         ink = [0] * 128
         for ch, c in INKS.items():
             ink[ord(ch)] = to565(c)
+        w(f'// the code: row r, column c is dark when bit c of QR_ROWS[r] is set\n')
+        w(f'const int QR_N = {len(qr)}, QR_PX = {QR_PX}, QR_SX = {QR_SX}, QR_SY = {QR_SY};\n')
+        w(f'const uint16_t QR_INK = {to565(MARS[INK])};\n')
+        w(f'const uint32_t QR_ROWS[QR_N] = {{{",".join(map(str, qr_rows))}}};\n\n')
         w(f'const uint16_t SPRITE_INK[128] = {{{",".join(map(str, ink))}}};   // 0 = clear\n')
         for name, sprite_rows in SPRITES.items():
             w(f'const char *const SPR_{name}[] = {{{", ".join(json.dumps(r) for r in sprite_rows)}}};\n')
@@ -289,16 +283,13 @@ def main():
     art = {'w': AW, 'h': AH, 'cx': CX, 'cy': CY, 'r': R, 'planetY': y0, 'planetH': rows, 'frames': FRAMES,
            'sprites': SPRITES, 'inks': {k: hexa(c) for k, c in INKS.items()},
            'sparkles': SPARKLES, 'twinkles': twinkles, 'shooters': shooters,
+           'qr': {'rows': qr_rows, 'px': QR_PX, 'x': QR_SX, 'y': QR_SY, 'ink': hexa(MARS[INK])},
            'sky': png_uri(sky_img), 'planet': png_uri(sheet)}
-    with open('preview.html') as f:   # the pictures live inside preview.html, so that file works on its own
-        html, found = re.subn(r'// ART START.*?// ART END', lambda _: '// ART START (written by make_art.py)\nconst ART = '
-                              + json.dumps(art, separators=(',', ':')) + ';\n// ART END', f.read(), flags=re.S)
-    assert found == 1, 'preview.html has no ART block'
-    with open('preview.html', 'w') as f:
-        f.write(html)
+    with open('art/qr_art.js', 'w') as f:   # preview.html loads this
+        f.write('// Made by make_art.py - do not edit by hand.\nconst ART = ' + json.dumps(art, separators=(',', ':')) + ';\n')
 
-    compose(sky_idx, y0, frames[0]).save('art/qr_screen.png')
-    print('wrote ipom_keychain/qr_art.h, preview.html, art/qr_screen.png')
+    compose(sky_idx, y0, frames[0], qr).save('art/qr_screen.png')
+    print('wrote ipom_keychain/qr_art.h, art/qr_art.js, art/qr_screen.png')
 
 if __name__ == '__main__':
     main()

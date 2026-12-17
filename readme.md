@@ -47,11 +47,11 @@ a full charge is about 1.5 hrs with the screen on nonstop, or a few days of norm
 
 if the upload fails: hold boot, tap the reset button on the side, let go of boot, then upload again.
 
-open `preview.html` in a browser to mess with the look without the board.
+open `preview.html` in a browser to mess with the look without the board (it loads `art/qr_art.js`).
 
 ## the qr screen
 
-`make_art.py` draws the space screen (violet nebula, every frame of mars turning with the qr code built in, the rocket and astronaut sprites) and writes `ipom_keychain/qr_art.h` for the board and the art inside `preview.html`:
+`make_art.py` draws the space screen (violet nebula, every frame of mars turning, the qr code's bits, the rocket and astronaut sprites) and writes `ipom_keychain/qr_art.h` for the board and `art/qr_art.js` for `preview.html` (keep that file next to it when publishing):
 
 ```
 pip install pillow numpy
