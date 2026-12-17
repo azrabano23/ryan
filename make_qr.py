@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Minimal QR encoder: byte mode, ECC level M (versions 1-3) or Q (1-2). Prints rows of 0/1."""
+"""Minimal QR encoder: ECC level M (versions 1-3) or Q (1-2). Prints rows of 0/1.
+Uses the compact alphanumeric mode when the text allows it (no lowercase), else byte mode."""
 import sys
 
 def gf_mul(x, y):
@@ -34,11 +35,15 @@ TABLE = {'M': {1: (16, 10, []), 2: (28, 16, [6, 18]), 3: (44, 26, [6, 22])},
          'Q': {1: (13, 13, []), 2: (22, 22, [6, 18])}}
 LEVEL_BITS = {'M': 0, 'Q': 3}
 
+ALNUM = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:'
+
 def encode(text, level='M', version=None):
     data = text.encode()
+    alnum = all(ch in ALNUM for ch in text)
+    need = 13 + 11 * (len(text) // 2) + 6 * (len(text) % 2) if alnum else 12 + 8 * len(data)   # bits
     for ver in ([version] if version else TABLE[level]):
         dcw, ecw, align = TABLE[level][ver]
-        if len(data) + 2 <= dcw:
+        if need <= dcw * 8:
             break
     else:
         raise SystemExit('text too long')
@@ -46,8 +51,13 @@ def encode(text, level='M', version=None):
     def put(v, n):
         for i in range(n - 1, -1, -1):
             bits.append((v >> i) & 1)
-    put(0b0100, 4); put(len(data), 8)
-    for b in data: put(b, 8)
+    if alnum:
+        put(0b0010, 4); put(len(text), 9)
+        for i in range(0, len(text) - 1, 2): put(ALNUM.index(text[i]) * 45 + ALNUM.index(text[i + 1]), 11)
+        if len(text) % 2: put(ALNUM.index(text[-1]), 6)
+    else:
+        put(0b0100, 4); put(len(data), 8)
+        for b in data: put(b, 8)
     cap = dcw * 8
     put(0, min(4, cap - len(bits)))
     while len(bits) % 8: bits.append(0)
