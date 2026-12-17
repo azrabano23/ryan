@@ -57,36 +57,45 @@ function textAt(x, y, size, c, s) {
 }
 const textCentered = (y, size, c, s) => textAt(Math.floor((W - (s.length * 6 * size - size)) / 2), y, size, c, s);
 
-const SLANT = 0.18, WM_H = 88, WM_S = 12, WM_X = 4, WM_TOP = 88, WM_BASE = WM_TOP + WM_H;
-function quad(pts, c) {
-  g.fillStyle = c; g.beginPath();
-  pts.forEach(([x, y], i) => { const X = Math.round(x + SLANT * (WM_BASE - y)); i ? g.lineTo(X, y) : g.moveTo(X, y); });
-  g.closePath(); g.fill();
-}
-const bar = (x, y, w, h, c) => quad([[x, y], [x + w, y], [x + w, y + h], [x, y + h]], c);
+const CELL = 6, DOT = 5, WM_X = 12, WM_TOP = 90, WM_BASE = WM_TOP + 14 * CELL;
+const WM = [
+  "11.1111...111..11...11",
+  "11.11111.11111.111.111",
+  "11.11.11.11.11.111.111",
+  "11.11.11.11.11.1111111",
+  "11.11.11.11.11.11.1.11",
+  "11.11.11.11.11.11.1.11",
+  "11.11111.11.11.11...11",
+  "11.1111..11.11.11...11",
+  "11.11....11.11.11...11",
+  "11.11....11.11.11...11",
+  "11.11....11.11.11...11",
+  "11.11....11.11.11...11",
+  "11.11....11111.11...11",
+  "11.11.....111..11...11",
+];
 function drawIpom(x, c) {
-  const T = WM_TOP, B = WM_BASE, h = WM_H, S = WM_S;
-  bar(x, T, S, h, c); x += S + 6;
-  bar(x, T, S, h, c); bar(x, T, 34, S, c); bar(x + 34 - S, T, S, 50, c); bar(x, T + 50 - S, 34, S, c); x += 40;
-  bar(x, T, S, h, c); bar(x + 36 - S, T, S, h, c); bar(x, T, 36, S, c); bar(x, B - S, 36, S, c); x += 42;
-  bar(x, T, S, h, c); bar(x + 46 - S, T, S, h, c);
-  quad([[x, T], [x + S, T], [x + 23 + S / 2, T + 50], [x + 23 - S / 2, T + 50]], c);
-  quad([[x + 46 - S, T], [x + 46, T], [x + 23 + S / 2, T + 50], [x + 23 - S / 2, T + 50]], c);
+  WM.forEach((row, r) => {
+    const lean = 13 - r;
+    [...row].forEach((v, i) => { if (v === '1') fillRect(x + lean + i * CELL, WM_TOP + r * CELL, DOT, DOT, c); });
+  });
 }
+function pixelBar(x, y, n, c) { for (let i = 0; i < n; i++) fillRect(x + i * CELL, y, DOT, DOT, c); }
 
 const rnd = (a, b) => a + Math.floor(Math.random() * (b - a));
 const streaks = Array.from({ length: 10 }, () => respawn({}, true));
 function respawn(s, anywhere) {
   s.x = anywhere ? rnd(0, W) : W + rnd(0, 90);
   s.y = rnd(0, 2) ? rnd(26, 76) : rnd(250, 308);
-  s.len = rnd(16, 80); s.spd = rnd(25, 90) / 10;
+  s.len = rnd(2, 9); s.spd = rnd(25, 90) / 10;
   const v = rnd(35, 95); s.c = `rgb(${v},${v},${v})`; return s;
 }
 function drawStreaks() {
   for (const s of streaks) {
-    s.x -= s.spd; if (s.x + s.len < 0) respawn(s, false);
-    fillRect(Math.trunc(s.x), s.y, s.len, 1, s.c);
-    fillRect(Math.trunc(s.x), s.y, 4, 1, C.GRAY);
+    s.x -= s.spd; if (s.x + s.len * CELL < 0) respawn(s, false);
+    const x = Math.trunc(s.x / CELL) * CELL, y = Math.trunc(s.y / CELL) * CELL;
+    for (let i = 0; i < s.len; i++)
+      fillRect(x + i * CELL, y, 4, 4, i === 0 ? C.GRAY : i <= s.len / 2 ? s.c : C.DIM);
   }
 }
 function batteryIcon() {
@@ -100,11 +109,9 @@ function drawIpomScreen(now) {
   drawStreaks();
   const glitch = (now % 4200) < 130;
   if (glitch) drawIpom(WM_X - 3, C.ACCENT);
-  drawIpom(glitch ? WM_X + 1 : WM_X, C.WHITE);
-  fillRect(0, WM_BASE - 24, W, 2, C.BG);
-  fillRect(0, WM_BASE - 16, W, 3, C.BG);
-  if (glitch) g.drawImage(cv, 0, WM_TOP + 26, W - 4, 12, 4, WM_TOP + 26, W - 4, 12);
-  bar(WM_X, WM_BASE + 10, 48, 4, C.ACCENT);
+  drawIpom(WM_X, C.WHITE);
+  if (glitch) g.drawImage(cv, 0, WM_TOP + 4 * CELL, W - CELL, 2 * CELL, CELL, WM_TOP + 4 * CELL, W - CELL, 2 * CELL);
+  pixelBar(WM_X, WM_BASE + 10, 8, C.ACCENT);
   textAt(WM_X, 202, 2, C.GRAY, 'IN PURSUIT');
   textAt(WM_X, 222, 2, C.GRAY, 'OF MOTION');
   batteryIcon();
@@ -113,7 +120,7 @@ function drawQrScreen() {
   fillRect(0, 0, W, H, C.BG);
   batteryIcon();
   textCentered(32, 4, C.WHITE, 'SCAN');
-  fillRect(W / 2 - 18, 70, 36, 3, C.ACCENT);
+  pixelBar(W / 2 - 18, 68, 6, C.ACCENT);
   const px = 5, top = 86, quiet = Math.floor((W - 25 * px) / 2);
   fillRect(0, top, W, W, C.WHITE);
   QR.forEach((row, r) => [...row].forEach((v, c) => { if (v === '1') fillRect(quiet + c * px, top + quiet + r * px, px, px, C.BG); }));

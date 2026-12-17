@@ -57,6 +57,7 @@ constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
 const uint16_t C_BG    = rgb(0, 0, 0);
 const uint16_t C_WHITE = rgb(236, 236, 236);
 const uint16_t C_GRAY  = rgb(110, 110, 110);
+const uint16_t C_DIM   = rgb(45, 45, 45);
 const uint16_t C_ACCENT = rgb(ACCENT_RGB);
 
 // QR code for "https://ryanrana.com" (25x25, error correction M).
@@ -143,44 +144,37 @@ void textAt(int x, int y, uint8_t size, uint16_t c, const char *s) {
   gfx->print(s);
 }
 
-// ---------------- IPOM wordmark (tall italic block letters) ----------------
-const float SLANT = 0.18f;                      // italic lean
-const int   WM_H = 88, WM_S = 12;               // letter height, stroke width
-const int   WM_X = 4, WM_TOP = 88, WM_BASE = WM_TOP + WM_H;
+// ---------------- IPOM wordmark (pixel blocks, italic) ----------------
+const int CELL = 6, DOT = 5;   // grid pitch and lit square: the 1 px gap shows the pixels
+const int WM_ROWS = 14, WM_X = 12, WM_TOP = 90, WM_BASE = WM_TOP + WM_ROWS * CELL;
+const char *WM[WM_ROWS] = {   // I, P, O, M
+  "11.1111...111..11...11",
+  "11.11111.11111.111.111",
+  "11.11.11.11.11.111.111",
+  "11.11.11.11.11.1111111",
+  "11.11.11.11.11.11.1.11",
+  "11.11.11.11.11.11.1.11",
+  "11.11111.11.11.11...11",
+  "11.1111..11.11.11...11",
+  "11.11....11.11.11...11",
+  "11.11....11.11.11...11",
+  "11.11....11.11.11...11",
+  "11.11....11.11.11...11",
+  "11.11....11111.11...11",
+  "11.11.....111..11...11",
+};
 
-// Filled 4-point shape, leaned to the right relative to the baseline.
-void quad(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3, uint16_t c) {
-  auto sx = [](float x, float y) { return (int)lroundf(x + SLANT * (WM_BASE - y)); };
-  gfx->fillTriangle(sx(x0, y0), y0, sx(x1, y1), y1, sx(x2, y2), y2, c);
-  gfx->fillTriangle(sx(x0, y0), y0, sx(x2, y2), y2, sx(x3, y3), y3, c);
-}
-void bar(float x, float y, float w, float h, uint16_t c) {
-  quad(x, y, x + w, y, x + w, y + h, x, y + h, c);
-}
-
-// x = left edge at the baseline. About 162 px wide including the lean.
+// x = left edge at the baseline. About 145 px wide including the lean.
 void drawIpom(int x, uint16_t c) {
-  const int T = WM_TOP, B = WM_BASE, H = WM_H, S = WM_S;
-  // I
-  bar(x, T, S, H, c);
-  x += S + 6;
-  // P
-  bar(x, T, S, H, c);
-  bar(x, T, 34, S, c);
-  bar(x + 34 - S, T, S, 50, c);
-  bar(x, T + 50 - S, 34, S, c);
-  x += 34 + 6;
-  // O
-  bar(x, T, S, H, c);
-  bar(x + 36 - S, T, S, H, c);
-  bar(x, T, 36, S, c);
-  bar(x, B - S, 36, S, c);
-  x += 36 + 6;
-  // M
-  bar(x, T, S, H, c);
-  bar(x + 46 - S, T, S, H, c);
-  quad(x, T, x + S, T, x + 23 + S / 2, T + 50, x + 23 - S / 2, T + 50, c);
-  quad(x + 46 - S, T, x + 46, T, x + 23 + S / 2, T + 50, x + 23 - S / 2, T + 50, c);
+  for (int r = 0; r < WM_ROWS; r++) {
+    int lean = WM_ROWS - 1 - r;   // 1 px per row
+    for (int i = 0; WM[r][i]; i++)
+      if (WM[r][i] == '1') gfx->fillRect(x + lean + i * CELL, WM_TOP + r * CELL, DOT, DOT, c);
+  }
+}
+
+void pixelBar(int x, int y, int n, uint16_t c) {   // a row of n pixel blocks
+  for (int i = 0; i < n; i++) gfx->fillRect(x + i * CELL, y, DOT, DOT, c);
 }
 
 // ---------------- Motion streaks ----------------
@@ -190,19 +184,19 @@ void respawn(Streak &s, bool anywhere) {
   s.x = anywhere ? random(0, SCREEN_W) : SCREEN_W + random(0, 90);
   // two lanes, above and below the wordmark
   s.y = random(2) ? random(26, 76) : random(250, 308);
-  s.len = random(16, 80);
+  s.len = random(2, 9);                 // length in blocks
   s.spd = random(25, 90) / 10.0f;
   int g = random(35, 95);
   s.c = rgb(g, g, g);
 }
 
-void drawStreaks() {
+void drawStreaks() {   // snapped to the pixel grid, bright head, fading tail
   for (auto &s : streaks) {
     s.x -= s.spd;
-    if (s.x + s.len < 0) respawn(s, false);
-    int x = (int)s.x;
-    gfx->drawFastHLine(x, (int)s.y, (int)s.len, s.c);
-    gfx->drawFastHLine(x, (int)s.y, 4, C_GRAY);   // brighter leading tip
+    if (s.x + s.len * CELL < 0) respawn(s, false);
+    int x = (int)s.x / CELL * CELL, y = (int)s.y / CELL * CELL;
+    for (int i = 0; i < (int)s.len; i++)
+      gfx->fillRect(x + i * CELL, y, 4, 4, i == 0 ? C_GRAY : i <= s.len / 2 ? s.c : C_DIM);
   }
 }
 
@@ -241,22 +235,15 @@ void drawIpomScreen(uint32_t now) {
 
   // every ~4 s the wordmark lunges forward: red echo plus a sliced row
   bool glitch = (now % 4200) < 130;
-  int x = WM_X;
-  if (glitch) {
-    drawIpom(x - 3, C_ACCENT);
-    x += 1;
-  }
-  drawIpom(x, C_WHITE);
-  // two thin speed cuts through the lower third
-  gfx->fillRect(0, WM_BASE - 24, SCREEN_W, 2, C_BG);
-  gfx->fillRect(0, WM_BASE - 16, SCREEN_W, 3, C_BG);
-  if (glitch) {
+  if (glitch) drawIpom(WM_X - 3, C_ACCENT);
+  drawIpom(WM_X, C_WHITE);
+  if (glitch) {   // knock two rows of blocks one step to the right
     uint16_t *fb = gfx->getFramebuffer();
-    for (int y = WM_TOP + 26; y < WM_TOP + 38; y++)
-      memmove(fb + y * SCREEN_W + 4, fb + y * SCREEN_W, (SCREEN_W - 4) * sizeof(uint16_t));
+    for (int y = WM_TOP + 4 * CELL; y < WM_TOP + 6 * CELL; y++)
+      memmove(fb + y * SCREEN_W + CELL, fb + y * SCREEN_W, (SCREEN_W - CELL) * sizeof(uint16_t));
   }
 
-  bar(WM_X, WM_BASE + 10, 48, 4, C_ACCENT);
+  pixelBar(WM_X, WM_BASE + 10, 8, C_ACCENT);
   textAt(WM_X, 202, 2, C_GRAY, "IN PURSUIT");
   textAt(WM_X, 222, 2, C_GRAY, "OF MOTION");
 
@@ -268,7 +255,7 @@ void drawQrScreen() {
   batteryIcon();
 
   textCentered(32, 4, C_WHITE, "SCAN");
-  gfx->fillRect(SCREEN_W / 2 - 18, 70, 36, 3, C_ACCENT);
+  pixelBar(SCREEN_W / 2 - 18, 68, 6, C_ACCENT);
 
   // white square the full width of the screen: 22 px quiet zone = 4.4 modules
   const int px = 5, top = 86;
