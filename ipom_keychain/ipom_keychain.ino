@@ -31,7 +31,7 @@
 #include "github_data.h"   // contribution graph snapshot, made by make_github.py
 
 // ---------------- Settings ----------------
-#define FLIP             0   // 1 = turn the picture 180 degrees (if it reads upside down)
+#define FLIP             1   // 1 = turn the picture 180 degrees (if it reads upside down)
 #define USE_TOUCH        1   // 0 = buttons only
 #define BACKLIGHT_PULSE  0   // set to 1 if BOOT does not visibly change brightness
 
