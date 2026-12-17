@@ -8,7 +8,7 @@
 
   Screens
     1  IPOM wordmark over a pixel network, with motion streaks
-    2  QR code -> https://ryanrana.com, on a pixel-art moon in a violet nebula (art in qr_art.h)
+    2  QR code -> https://ryanrana.com, built into pixel-art Mars (art in qr_art.h)
 
   Controls
     KEY  (GPIO14) : switch screen   |  wakes it up when the screen is off

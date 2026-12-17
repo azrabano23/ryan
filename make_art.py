@@ -1,33 +1,38 @@
 #!/usr/bin/env python3
-"""Draw the QR screen: a pixel-art planet in a violet nebula, with the QR code on the planet.
+"""Draw the QR screen: pixel-art Mars in a violet nebula, with the QR code built into the planet.
 
     pip install pillow
     python3 make_art.py                     # https://ryanrana.com
     python3 make_art.py "https://your.link"
 
-Writes ipom_keychain/qr_art.h (for the board) and art/qr_art.js (for preview.html).
-All drawn here at the screen's own 170x320, so every pixel is a real pixel.
-Scan a new one with a phone before flashing.
+Writes ipom_keychain/qr_art.h (for the board) and the picture inside preview.html.
+Everything, code included, is drawn on one grid of 2x2 blocks. Scan a new one with a phone before flashing.
 """
-import base64, io, math, random, sys
+import base64, io, math, random, re, sys
 from PIL import Image
 from make_qr import encode
 
-W, H = 170, 320
-MOD = 5                                  # screen pixels per QR module
-CX, CY, R = 85, 150, 90                  # the planet
-QR_X, QR_Y = CX + 3, CY - 4              # centre of the code, nudged toward the lit side
-SHADOW_AT = 74                           # night starts this far from the planet's centre, lower left
+W, H = 170, 320                          # the screen
+P = 2                                    # one art pixel = P x P screen pixels
+AW, AH = W // P, H // P                  # the art grid: all positions below are in art pixels
+MOD = 3                                  # art pixels per QR module
+CX, CY, R = 42.5, 75, 51                 # the planet
+QR_X, QR_Y = 11, 43                      # top left corner of the code
+SHADOW_AT = 49                           # night starts this far from the planet's centre, lower left
+CALM = 6                                 # margin round the code where the ground stays light, for the scanner
 # darkest to lightest
 SKY = [(14, 8, 24), (30, 15, 52), (46, 24, 92), (60, 37, 140), (80, 58, 172)]
-PLANET = [(24, 14, 42), (46, 30, 90), (74, 66, 152), (106, 128, 200),
-          (150, 178, 224), (188, 212, 238), (220, 236, 247), (244, 251, 253)]
-INK = (22, 12, 52)                       # QR modules
-CRATER_DEPTH = 1.0                       # lower = smoother planet, easier to scan
+MARS = [(28, 8, 14), (64, 16, 16), (108, 32, 22), (154, 52, 30),
+        (204, 84, 42), (236, 120, 62), (250, 160, 96), (255, 200, 146)]
+ICE = [(196, 168, 170), (236, 222, 218), (255, 248, 242)]
+INK = [(22, 4, 10), (40, 8, 12), (62, 14, 14)]     # QR modules: deep rust, shaded like the ground
 BAYER = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
 
 def smooth(t):
     return t * t * (3 - 2 * t)
+
+def clamp(t):
+    return min(1.0, max(0.0, t))
 
 def noise(seed):
     """Value noise: a smooth random field."""
@@ -43,7 +48,7 @@ def noise(seed):
 
 def dither(palette, level, x, y, hardness=2.0):
     """level 0..1 to a palette colour; flat areas with a thin ordered-dither edge between them."""
-    i = min(max(level, 0.0), 1.0) * (len(palette) - 1)
+    i = clamp(level) * (len(palette) - 1)
     base = int(i)
     frac = (i - base - 0.5) * hardness + 0.5
     if base < len(palette) - 1 and frac > (BAYER[y % 4][x % 4] + 0.5) / 16:
@@ -52,99 +57,111 @@ def dither(palette, level, x, y, hardness=2.0):
 
 def sky(img):
     streak, grain, clump = noise(1), noise(2), noise(3)
-    # a dark dust lane runs steeply from upper left to lower right
-    ux, uy = 0.40, 0.92
-    for y in range(H):
-        for x in range(W):
-            along = (x - 30) * ux + (y - 60) * uy
-            across = (x - 30) * uy - (y - 60) * ux
-            level = (abs(across + 22 * (streak(along / 60, 3.3) - 0.5)) / 62
-                     + 0.75 * (streak(along / 22, across / 6) - 0.5)
-                     + 0.45 * (grain(x / 5, y / 5) - 0.5)
-                     + 0.40 * (clump(along / 34, across / 26) - 0.5))
+    ux, uy = 0.40, 0.92                  # a dark dust lane runs steeply from upper left to lower right
+    for y in range(AH):
+        for x in range(AW):
+            along = (x - 15) * ux + (y - 30) * uy
+            across = (x - 15) * uy - (y - 30) * ux
+            level = (abs(across + 11 * (streak(along / 30, 3.3) - 0.5)) / 31
+                     + 0.75 * (streak(along / 11, across / 3) - 0.5)
+                     + 0.45 * (grain(x / 2.5, y / 2.5) - 0.5)
+                     + 0.40 * (clump(along / 17, across / 13) - 0.5))
             img.putpixel((x, y), dither(SKY, level, x, y, 1.6))
 
 def stars(img):
     rng = random.Random(11)
     def dot(x, y, c):
-        if 0 <= x < W and 0 <= y < H:
+        if 0 <= x < AW and 0 <= y < AH:
             img.putpixel((x, y), c)
-    for _ in range(260):
-        x, y = rng.randrange(W), rng.randrange(H)
-        dot(x, y, rng.choice(((120, 104, 190), (120, 104, 190), (168, 160, 224), (236, 244, 255))))
-    def sparkle(x, y, long, short):
+    for _ in range(90):
+        x, y = rng.randrange(AW), rng.randrange(AH)
+        c = rng.choice(((120, 104, 190), (120, 104, 190), (168, 160, 224), (236, 244, 255)))
+        if not 138 <= y <= 151:          # no stars behind the typed address
+            dot(x, y, c)
+    def sparkle(x, y, long):
         for d in range(1, long + 1):
-            c = (236, 248, 255) if d < long * .4 else (150, 196, 244) if d < long * .7 else (110, 120, 210)
-            dot(x, y - d, c)
-            dot(x, y + d, c)
-            if d <= short:
-                dot(x - d, y, c)
-                dot(x + d, y, c)
-        core = 2 if long > 12 else 1
-        for dx in range(-core, core + 1):
-            for dy in range(-core, core + 1):
-                if abs(dx) + abs(dy) <= core:
-                    dot(x + dx, y + dy, (250, 254, 255))
-    for x, y, long, short in ((70, 26, 25, 25), (154, 58, 22, 18), (32, 252, 22, 20),
-                              (44, 8, 6, 6), (108, 34, 5, 5), (10, 46, 6, 5), (142, 20, 4, 4),
-                              (156, 252, 6, 6), (116, 266, 5, 5), (10, 232, 4, 4), (84, 252, 3, 3),
-                              (14, 306, 5, 5), (146, 308, 7, 6), (78, 314, 4, 4)):
-        sparkle(x, y, long, short)
+            c = (236, 248, 255) if d < long * .4 else (150, 196, 244) if d < long * .75 else (110, 120, 210)
+            for px, py in ((x, y - d), (x, y + d), (x - d, y), (x + d, y)):
+                dot(px, py, c)
+        if long > 6:
+            for px, py in ((x - 1, y - 1), (x + 1, y - 1), (x - 1, y + 1), (x + 1, y + 1)):
+                dot(px, py, (168, 190, 244))
+        dot(x, y, (255, 255, 255))
+    for x, y, long in ((34, 12, 12), (77, 24, 10), (15, 130, 11), (22, 4, 3), (54, 16, 3), (5, 23, 3),
+                       (71, 8, 2), (78, 127, 3), (58, 134, 3), (5, 116, 2), (7, 154, 3), (73, 154, 4), (39, 157, 2)):
+        sparkle(x, y, long)
 
-def planet(img):
-    """Shaded, cratered globe lit from the upper right."""
-    rough, fine = noise(4), noise(5)
+def surface():
+    """How light the ground is at every art pixel of the planet: {(x, y): level}."""
+    rough, fine, seas = noise(4), noise(5), noise(6)
     rng = random.Random(21)
-    craters = [(rng.uniform(-R, R), rng.uniform(-R, R), rng.choice((3, 3, 4, 4, 5, 6, 8, 11)))
-               for _ in range(70)]
-    for y in range(CY - R, CY + R + 1):
-        for x in range(CX - R, CX + R + 1):
-            dx, dy = x - CX, y - CY
+    craters = [(rng.uniform(-R, R), rng.uniform(-R, R), rng.choice((1.5, 2, 2, 2.5, 3, 4, 5.5)))
+               for _ in range(60)]
+    half = len(encode('X')) * MOD / 2
+    ground = {}
+    for y in range(AH):
+        for x in range(AW):
+            dx, dy = x + 0.5 - CX, y + 0.5 - CY
             r = math.hypot(dx, dy)
-            if r > R + 0.3 or not (0 <= x < W):
+            if r > R:
                 continue
             nx, ny = dx / R, dy / R
-            nz = math.sqrt(max(0.0, 1 - nx * nx - ny * ny))
-            level = 0.76 + 0.34 * (0.60 * nx - 0.62 * ny) + 0.06 * nz
-            level += 0.34 * (rough(x / 17, y / 17) - 0.5) + 0.16 * (fine(x / 4, y / 4) - 0.5)
-            # craters soften under the code, so they never muddy it
-            depth = CRATER_DEPTH * min(1.0, 0.08 + max(0.0, math.hypot(x - QR_X, y - QR_Y) - 52) / 26)
+            level = 0.76 + 0.20 * (0.60 * nx - 0.62 * ny)
+            level += 0.36 * (rough(x / 9, y / 9) - 0.5) + 0.22 * (fine(x / 2.5, y / 2.5) - 0.5)
+            level -= 0.55 * clamp((seas(x / 16 + 3, y / 9) - 0.56) * 4)               # the dark "seas" of Mars
             for ccx, ccy, cr in craters:
                 d = math.hypot(dx - ccx, dy - ccy)
-                if d < cr + 1.2:
-                    side = ((dx - ccx) * 0.7 - (dy - ccy) * 0.7) / cr   # +1 faces the light
-                    if d < cr - 0.8:
-                        level -= (0.10 + 0.09 * side) * depth
-                    else:
-                        level += -0.17 * side * depth                    # rim
-            # the night side: a crescent, like a half-lit moon, that stays clear of the code
-            toward = (-dx + dy) / 1.414                     # distance toward the lower left
+                if d < cr + 0.6:
+                    side = ((dx - ccx) * 0.7 - (dy - ccy) * 0.7) / cr                 # +1 faces the light
+                    level -= (0.12 + 0.10 * side) if d < cr - 0.5 else 0.20 * side
+            # the night side: a crescent in the lower left that stays clear of the code
+            toward = (-dx + dy) / 1.414
             across = (dx + dy) / 1.414
             past = toward - SHADOW_AT * math.sqrt(max(0.0, 1 - (across / R) ** 2))
-            level -= 0.24 * min(1.0, max(0.0, (past + 18) / 18))     # fades to mid blue first,
-            level -= 0.80 * min(1.0, max(0.0, (past + 1) / 8))       # then into the dark
-            colour = dither(PLANET, level, x, y)
-            if r > R - 1.2 and nx - ny > 0.5:
-                colour = PLANET[-1]                                      # bright limb
-            img.putpixel((x, y), colour)
+            level -= 0.24 * clamp((past + 9) / 9) + 0.75 * clamp((past + 0.5) / 4)
+            # under and around the code the same texture plays in the light tones only
+            u, v = x + 0.5 - QR_X - half, y + 0.5 - QR_Y - half
+            calm = clamp((half + CALM + 7 - (u ** 4 + v ** 4) ** 0.25) / 9)
+            level += (0.85 + 0.30 * (level - 0.76) - level) * calm
+            ground[x, y] = level
+    return ground
 
 def paint(text):
-    # Capitals make a smaller code, so more planet shows. Only safe for a bare domain.
+    # Capitals make a smaller code, so its blocks can be bigger. Only safe for a bare domain.
     short = text.upper() if text.count('/') <= 2 and '?' not in text else text
     qr = encode(short, level='M')
     n = len(qr)
-    x0, y0 = QR_X - n * MOD // 2, QR_Y - n * MOD // 2
-    img = Image.new('RGB', (W, H))
+    img = Image.new('RGB', (AW, AH))
     sky(img)
     stars(img)
-    planet(img)
 
-    for r in range(n):
-        for c in range(n):
-            if qr[r][c]:
-                x, y = x0 + c * MOD, y0 + r * MOD
-                img.paste(INK, (x, y, x + MOD, y + MOD))
-    return img
+    ground = surface()
+    cap = noise(8)
+    for (x, y), level in ground.items():
+        dx, dy = x + 0.5 - CX, y + 0.5 - CY
+        polar = math.hypot((dx - 6) / 17, (dy + R - 1) / 6.5) + 0.5 * (cap(x / 3, y / 3) - 0.5)
+        colour = dither(ICE, level - 0.1, x, y) if polar < 1 else dither(MARS, level, x, y)
+        img.putpixel((x, y), colour)
+
+    def on(r, c):
+        return 0 <= r < n and 0 <= c < n and bool(qr[r][c])
+
+    for j in range(n * MOD):
+        for i in range(n * MOD):
+            r, c = j // MOD, i // MOD
+            if not on(r, c):
+                continue
+            x, y = QR_X + i, QR_Y + j
+            level = ground.get((x, y), 0.6)
+            colour = dither(INK, (level - 0.45) * 2.2, x, y, 1.4)
+            # soften outer corners with a half-tone pixel, as hand-drawn pixel art does
+            dr = -1 if j % MOD == 0 else 1 if j % MOD == MOD - 1 else 0
+            dc = -1 if i % MOD == 0 else 1 if i % MOD == MOD - 1 else 0
+            if dr and dc and not (on(r + dr, c) or on(r, c + dc) or on(r + dr, c + dc)):
+                colour = tuple((a + b) // 2 for a, b in zip(colour, img.getpixel((x, y))))
+            img.putpixel((x, y), colour)
+
+    return img.resize((W, H), Image.NEAREST)
 
 def to565(c):
     return ((c[0] & 0xF8) << 8) | ((c[1] & 0xFC) << 3) | (c[2] >> 3)
@@ -166,11 +183,14 @@ def main():
     shown.putdata([(((v >> 11) * 255) // 31, ((v >> 5 & 63) * 255) // 63, ((v & 31) * 255) // 31) for v in words])
     buf = io.BytesIO()
     shown.save(buf, 'PNG', optimize=True)
-    with open('art/qr_art.js', 'w') as f:
-        f.write('// Made by make_art.py - do not edit by hand.\n')
-        f.write(f"const QR_ART_URI = 'data:image/png;base64,{base64.b64encode(buf.getvalue()).decode()}';\n")
+    uri = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode()
+    with open('preview.html') as f:   # the picture lives inside preview.html, so that file works on its own
+        html, found = re.subn(r"const QR_ART_URI = '[^']*';", f"const QR_ART_URI = '{uri}';", f.read())
+    assert found == 1, 'preview.html has no QR_ART_URI line'
+    with open('preview.html', 'w') as f:
+        f.write(html)
     shown.save('art/qr_screen.png')
-    print('wrote ipom_keychain/qr_art.h, art/qr_art.js, art/qr_screen.png')
+    print('wrote ipom_keychain/qr_art.h, preview.html, art/qr_screen.png')
 
 if __name__ == '__main__':
     main()

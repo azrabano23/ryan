@@ -2,7 +2,7 @@
 
 in pursuit of motion. a tiny screen on your belt loop.
 
-two screens: the ipom logo over a pixel network, and a qr code to ryanrana.com on a pixel-art moon.
+two screens: the ipom logo over a pixel network, and a qr code to ryanrana.com on pixel-art mars.
 
 ## buttons
 
@@ -51,7 +51,7 @@ open `preview.html` in a browser to mess with the look without the board.
 
 ## the qr screen
 
-`make_art.py` draws the pixel-art screen (violet nebula, stars, a cratered moon with the qr code on it) and writes `ipom_keychain/qr_art.h` for the board and `art/qr_art.js` for the preview:
+`make_art.py` draws the pixel-art screen (violet nebula, stars, mars with the qr code built into it) and writes `ipom_keychain/qr_art.h` for the board and the picture inside `preview.html`:
 
 ```
 pip install pillow
