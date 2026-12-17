@@ -8,7 +8,8 @@
 
   Screens
     1  IPOM wordmark over a pixel network, with motion streaks
-    2  QR code -> https://ryanrana.com, built into pixel-art Mars (art in qr_art.h)
+    2  QR code -> https://ryanrana.com, built into turning pixel-art Mars (art in qr_art.h);
+       a rocket lands, an astronaut walks round the planet, a moon orbits, stars twinkle
 
   Controls
     KEY  (GPIO14) : switch screen   |  wakes it up when the screen is off
@@ -21,7 +22,7 @@
 #include <Arduino_GFX_Library.h>
 #include <driver/gpio.h>
 #include <driver/rtc_io.h>
-#include "qr_art.h"   // the whole QR screen, made by make_art.py
+#include "qr_art.h"   // the QR screen's pictures and sprites, made by make_art.py
 
 // ---------------- Settings ----------------
 #define FLIP             0   // 1 = turn the picture 180 degrees (if it reads upside down)
@@ -300,11 +301,141 @@ int typedChars(uint32_t now, bool &cursorOn) {
   return len;
 }
 
-void drawQrScreen(int chars, bool cursorOn) {
-  // the cast picks the fast copy; the data is only read
-  gfx->draw16bitRGBBitmap(0, 0, const_cast<uint16_t *>(QR_ART), SCREEN_W, SCREEN_H);
+// ---------------- Space scene (QR screen) ----------------
+// Drawn in art pixels: one art pixel is a 2x2 block of screen pixels. Art comes from qr_art.h.
+const uint32_t TURN_MS = 24000;             // one full turn of Mars
+const float LAND_ANGLE = -0.21f;            // where the rocket sets down, radians from the top
+const uint32_t DESCENT_MS = 2400, HOP_AT = 3200, HOP_MS = 800;
+const float WALK_SPEED = 0.08f;             // radians a second, about 4 art pixels
+const float HIDDEN = 0.5f;                  // radians spent round the far side on each lap
+const uint32_t MOON_MS = 16000, SHOOT_MS = 9000;
+uint16_t *fb;
+
+void artPx(int x, int y, uint16_t c) {
+  if (x < 0 || y < 0 || x >= ART_W || y >= ART_H) return;
+  uint16_t *p = fb + y * 2 * SCREEN_W + x * 2;
+  p[0] = p[1] = p[SCREEN_W] = p[SCREEN_W + 1] = c;
+}
+
+uint8_t nibble(const uint8_t *a, int i) { return i & 1 ? a[i >> 1] >> 4 : a[i >> 1] & 15; }
+
+// A sprite standing on (cx, fy), turned by ang radians (0 = upright). `below` rows hang under its feet.
+void drawSprite(const char *const *rows, int w, int h, int below, float cx, float fy, float ang) {
+  float c = cosf(ang), s = sinf(ang);
+  int ax = lroundf(cx - 0.5f), ay = lroundf(fy), rb = h + 2;
+  for (int Y = ay - rb; Y <= ay + rb; Y++)
+    for (int X = ax - rb; X <= ax + rb; X++) {
+      float dx = X - ax, dy = Y + 0.5f - ay;
+      int col = (int)floorf(c * dx + s * dy + w / 2.0f);
+      int row = (int)floorf(-s * dx + c * dy + h - below);
+      if (col < 0 || row < 0 || col >= w || row >= h) continue;
+      uint16_t ink = SPRITE_INK[(uint8_t)rows[row][col]];
+      if (ink) artPx(X, Y, ink);
+    }
+}
+
+void surfacePoint(float ang, float lift, float &x, float &y) {
+  x = MARS_X + (MARS_R + lift) * sinf(ang);
+  y = MARS_Y - (MARS_R + lift) * cosf(ang);
+}
+
+void sparkle(int x, int y, int len) {
+  for (int d = 1; d <= len; d++) {
+    uint16_t c = d < len * 0.4f ? rgb(236, 248, 255) : d < len * 0.75f ? rgb(150, 196, 244) : rgb(110, 120, 210);
+    artPx(x, y - d, c); artPx(x, y + d, c); artPx(x - d, y, c); artPx(x + d, y, c);
+  }
+  if (len > 6) {
+    uint16_t c = rgb(168, 190, 244);
+    artPx(x - 1, y - 1, c); artPx(x + 1, y - 1, c); artPx(x - 1, y + 1, c); artPx(x + 1, y + 1, c);
+  }
+  artPx(x, y, rgb(255, 255, 255));
+}
+
+void drawStars(uint32_t now) {
+  for (int i = 0; i < SPARKLE_N; i++) {   // big stars breathe
+    float s = 0.5f + 0.5f * sinf(now * (0.0021f + 0.0007f * (i % 4)) + i * 1.7f);
+    sparkle(SPARKLES[i][0], SPARKLES[i][1], max(1, (int)lroundf(SPARKLES[i][2] * (0.45f + 0.55f * s))));
+  }
+  for (int i = 0; i < TWINKLE_N; i++) {   // small ones blink
+    int p = (now / 180 + i * 7) % 23;
+    if (p < 16) artPx(TWINKLES[i][0], TWINKLES[i][1], p < 2 ? rgb(236, 244, 255) : p < 5 ? rgb(168, 160, 224) : rgb(120, 104, 190));
+  }
+  float p = (now % SHOOT_MS) / 700.0f;    // and now and then one falls
+  if (p < 1) {
+    const float *sh = SHOOTERS[(now / SHOOT_MS) % SHOOTER_N];
+    for (int i = 0; i < 8; i++) {
+      float d = p * 46 - i;
+      if (d >= 0) artPx(lroundf(sh[0] + sh[2] * d), lroundf(sh[1] + sh[3] * d),
+                        i < 2 ? rgb(255, 255, 255) : i < 5 ? rgb(150, 196, 244) : rgb(90, 90, 180));
+    }
+  }
+}
+
+void drawMoon(uint32_t now, bool front) {   // a little moon on a tilted orbit, behind Mars half the time
+  float a = 2 * PI * (now % MOON_MS) / MOON_MS;
+  if ((sinf(a) > 0) == front) drawSprite(SPR_MOON, SPR_MOON_W, SPR_MOON_H, 1, MARS_X + 62 * cosf(a), MARS_Y + 48 * sinf(a), 0);
+}
+
+void drawRocket(uint32_t t) {
+  float x, y;
+  if (t < DESCENT_MS) {                     // falls in along the planet's radius, braking near the ground
+    float p = 1 - (float)t / DESCENT_MS;
+    surfacePoint(LAND_ANGLE, 70 * p * p, x, y);
+    drawSprite((millis() / 80) & 1 ? SPR_FIRE1 : SPR_FIRE2, SPR_FIRE1_W, SPR_FIRE1_H, SPR_FIRE1_H, x, y, LAND_ANGLE);
+  } else {
+    surfacePoint(LAND_ANGLE, 0, x, y);
+    uint32_t d = t - DESCENT_MS;
+    for (int side = -1; d < 600 && side <= 1; side += 2)   // a puff of dust either side
+      for (int k = 0; k < 2; k++) {
+        float px, py;
+        surfacePoint(LAND_ANGLE + side * (3 + d / 120 + k * 2) / MARS_R, 1 + k, px, py);
+        artPx((int)px, (int)py, SPRITE_INK['d']);
+      }
+  }
+  drawSprite(SPR_ROCKET, SPR_ROCKET_W, SPR_ROCKET_H, 0, x, y, LAND_ANGLE);
+}
+
+void drawAstronaut(uint32_t t) {
+  if (t < HOP_AT) return;
+  float ang, lift = 0;
+  bool stride = (t / 260) & 1;
+  if (t < HOP_AT + HOP_MS) {                // hops out of the hatch, slowly in the low gravity
+    float p = (float)(t - HOP_AT) / HOP_MS;
+    ang = LAND_ANGLE + (3 + 7 * p) / MARS_R;
+    lift = 3 * (1 - p) + 6 * sinf(PI * p);
+    stride = true;
+  } else {                                  // then walks round Mars for good
+    const float edge = asinf((ART_W + 3 - MARS_X) / MARS_R);   // where he leaves the screen
+    ang = LAND_ANGLE + 10 / MARS_R + WALK_SPEED * (t - HOP_AT - HOP_MS) / 1000.0f;
+    if (ang > edge) {
+      ang = fmodf(ang - edge, 2 * edge + HIDDEN);
+      if (ang < HIDDEN) return;             // round the far side
+      ang -= HIDDEN + edge;
+    }
+  }
+  float x, y;
+  surfacePoint(ang, lift, x, y);
+  drawSprite(stride ? SPR_ASTRO2 : SPR_ASTRO1, SPR_ASTRO1_W, SPR_ASTRO1_H, 0, x, y, ang);
+}
+
+void drawQrScreen(uint32_t now) {
+  fb = gfx->getFramebuffer();
+  uint32_t t = now - typeStart;             // the scene starts over each time this screen opens
+  for (int i = 0; i < ART_W * ART_H; i++) artPx(i % ART_W, i / ART_W, SKY_PAL[nibble(SKY_ART, i)]);
+  drawStars(now);
+  drawMoon(now, false);
+  const uint8_t *planet = PLANET_ART[(now % TURN_MS) * PLANET_FRAMES / TURN_MS];
+  for (int i = 0; i < ART_W * PLANET_H; i++) {
+    uint8_t k = nibble(planet, i);
+    if (k) artPx(i % ART_W, PLANET_Y + i / ART_W, PLANET_PAL[k]);
+  }
+  drawMoon(now, true);
+  drawRocket(t);
+  drawAstronaut(t);
   batteryIcon();
 
+  bool cursorOn;
+  int chars = typedChars(now, cursorOn);
   const int x = (SCREEN_W - ((int)strlen(QR_LABEL) * 12 - 2)) / 2, y = 282;
   gfx->setTextSize(2);
   for (int i = 0; i < chars; i++) {   // black drop shadow, then the letter
@@ -415,7 +546,6 @@ void goToSleep() {
 // ---------------- Main ----------------
 uint8_t screen = 0;
 uint8_t brightIdx = 1;
-bool needRedraw = true;
 uint32_t lastBatt = 0, startedAt = 0;
 
 void setup() {
@@ -455,8 +585,7 @@ void setup() {
 
 void nextScreen() {
   screen = (screen + 1) % 2;
-  typeStart = millis();   // start typing from the first letter
-  needRedraw = true;
+  typeStart = millis();   // start the typing and the landing over
 }
 
 void loop() {
@@ -482,29 +611,13 @@ void loop() {
   if (AUTO_SLEEP_MS && now - lastInput > AUTO_SLEEP_MS) goToSleep();
 
   if (now - lastBatt > 5000) {
-    int fill = battFill();
-    bool low = battLow();
     readBattery();
     lastBatt = now;
-    if (fill != battFill() || low != battLow()) needRedraw = true;
   }
 
-  if (screen == 0) {
-    drawIpomScreen(now);
-    gfx->flush();
-  } else {   // QR screen: redraw only when the typed text or cursor changes
-    static int shownChars = -1;
-    static bool shownCursor = false;
-    bool cursorOn;
-    int chars = typedChars(millis(), cursorOn);
-    if (needRedraw || chars != shownChars || cursorOn != shownCursor) {
-      drawQrScreen(chars, cursorOn);
-      gfx->flush();
-      shownChars = chars;
-      shownCursor = cursorOn;
-    }
-  }
-  needRedraw = false;
+  if (screen == 0) drawIpomScreen(now);
+  else drawQrScreen(now);
+  gfx->flush();
 
   uint32_t spent = millis() - now;   // ~30 fps cap
   if (spent < 33) delay(33 - spent);

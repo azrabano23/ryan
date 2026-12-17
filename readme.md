@@ -51,10 +51,10 @@ open `preview.html` in a browser to mess with the look without the board.
 
 ## the qr screen
 
-`make_art.py` draws the pixel-art screen (violet nebula, stars, mars with the qr code built into it) and writes `ipom_keychain/qr_art.h` for the board and the picture inside `preview.html`:
+`make_art.py` draws the space screen (violet nebula, every frame of mars turning with the qr code built in, the rocket and astronaut sprites) and writes `ipom_keychain/qr_art.h` for the board and the art inside `preview.html`:
 
 ```
-pip install pillow
+pip install pillow numpy
 python3 make_art.py "https://ryanrana.com"
 ```
 
